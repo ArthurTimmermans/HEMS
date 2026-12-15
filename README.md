@@ -15,25 +15,58 @@ With Python 3.13 or 3.14 and timezone data installed, run `python -m scripts.pre
 Tested with Home Assistant Core 2026.12.2. The repository uses the [HACS integration layout](https://www.hacs.xyz/docs/publish/integration/). The **Verify HEMS** workflow provides an installation ZIP and a standalone HTML preview in the successful run’s **Artifacts** section. To build the ZIP locally, run `python -m scripts.package`. It includes the integration and optional dashboard card with paths relative to the Home Assistant configuration directory.
 
 1. Extract the installation ZIP into the Home Assistant configuration directory, or copy the complete `custom_components/hems` directory under the Home Assistant configuration directory, keeping the path `custom_components/hems/manifest.json`. Restart Home Assistant after copying the files.
-2. Set up your supplier’s Home Assistant integration and [Forecast.Solar](https://www.home-assistant.io/integrations/forecast_solar/) for your installation. Enable Recorder statistics on household and charger power for demand forecasting.
+2. Set up your existing price, equipment and optional solar forecast integrations in Home Assistant. Enable Recorder statistics on household and charger power for demand forecasting.
 3. Go to **Settings → Devices & services → Add integration → HEMS**. The setup forms support Dutch and English. Choose **Reconfigure** on the HEMS entry to adjust settings later.
 4. Check the Plan sensor, its warnings, import and export prices against your contract, and forecast values against the device sensors. The optional card below displays the same data.
 
-### Measurements
+### Equipment and forecast entities
 
-| Field | What to select |
-| --- | --- |
-| Household consumption | Gross household power in W or kW, including the car and excluding battery charging. An example is Omnibattery household consumption. A signed P1 grid reading alone cannot measure this. |
-| Solar AC output | Measured Solis AC output total power in W or kW. Use the actual inverter reading. |
-| Battery charge | Marstek Venus E3 battery state of charge in percent. |
-| Forecast | Your Forecast.Solar entry. HEMS requests the [hourly forecast](https://www.home-assistant.io/actions/forecast_solar.get_forecast/) and consumes the interval Wh values. |
-| EV power | Zaptec charging power in W or kW. Select this even for observation only. HEMS subtracts it from household demand history and blocks battery discharge during measured charging. |
-| Charger mode | Zaptec charger mode or a binary sensor indicating an active charging request. |
-| Session energy | Zaptec current session total in Wh or kWh. Verify that it resets for each connection. A lifetime meter or the last completed session would give the wrong target. |
+Choose the entities that represent each physical quantity under **Settings → Devices & services → HEMS → Reconfigure**. Check their raw states, units and attributes in **Developer tools → States**. The brand and entity IDs can differ on every installation. HEMS reads these inputs and never changes their values.
 
-EV scheduling is optional. Leave the session target at zero for observation only. With all three EV inputs selected, set a target in **AC kWh per session**, maximum charging power and the next daily departure time. The plan subtracts energy already delivered and schedules only in `connected_requesting`, `connected_charging` or binary `on`. The timer uses Amsterdam time and rolls over at the selected time. A finished or disconnected vehicle has no new demand.
+| Input | When needed | What to select |
+| --- | --- | --- |
+| Household consumption | Required | Gross household power in W or kW, including EV charging and excluding battery charging. A P1 net grid reading alone cannot measure this. |
+| Solar AC output | Required | One total or several non-overlapping measured inverter outputs in W or kW. HEMS adds them. Enable the negative generation option if all selected sensors report production as negative. |
+| Battery charge or remaining energy | Required | State of charge in % or energy currently stored in Wh or kWh. For energy, enter the matching full capacity in the planning limits. |
+| Solar forecast | Choose a source | A forecast sensor for today or both days, an existing Forecast.Solar installation, or live readings only. See below. |
+| Battery charge and discharge limits | Optional, independently | A sensor, number or input number in W or kW for each available power **limit**. A measured flow is unsuitable. Each limit can only lower its configured maximum. |
+| EV charging power | Optional for observation, required for scheduling | Actual charging power in W or kW. The sensor must report zero when idle. An unavailable reading makes the plan unavailable. HEMS subtracts it from household demand history and blocks battery discharge during measured charging. |
+| EV charging request | Required for scheduling | A binary sensor, sensor, select, input select or input boolean. Choose which raw states mean the vehicle needs energy. |
+| EV energy | Choose one for scheduling | A session meter in Wh or kWh **or** the remaining AC energy needed in Wh or kWh. The latter also accepts a number or input number. |
 
-Confirm the example values for the actual installation. The defaults assume 5.12 kWh capacity, a 10% reserve, 0.8 kW maximum charge and discharge, 90% round-trip efficiency, €0.03 wear per discharged kWh and an 11 kW symmetric net grid limit. Disable simulated curtailment if the inverter cannot limit production.
+For a Solis, Marstek Venus E3 and Zaptec Go 2 installation, for example, select the inverter’s total AC output, the battery’s charge percentage, and the charger’s actual power, mode and current session energy. When switching integrations, replace the relevant selections and verify the units. A Home Assistant template sensor can adapt a different sign convention, unit or forecast structure.
+
+**Planning limits.** Confirm the example values for the installation. The defaults assume 5.12 kWh capacity, a 10% reserve, 0.8 kW maximum charge and discharge, 90% round-trip efficiency, €0.03 wear per discharged kWh and an 11 kW symmetric net grid limit. Disable simulated curtailment if the inverter cannot limit production. HEMS applies each selected battery limit to the planning window until the next update. If a selected limit becomes unavailable or invalid, the plan blocks that direction and displays a warning.
+
+#### Solar forecast
+
+- **Home Assistant forecast sensor** reads a timestamped series from an existing sensor. For [Solcast](https://github.com/BJReplay/ha-solcast-solar), select the daily sensors for today and tomorrow with `detailedHourly` or `detailedForecast` enabled. Leave the second selector empty if one sensor has both days. The primary series wins when hours overlap. A daily kWh total alone cannot supply an hourly forecast.
+- **Forecast.Solar** uses the existing integration's [hourly forecast action](https://www.home-assistant.io/actions/forecast_solar.get_forecast/). HEMS calls this action only when you choose this option.
+- **Live readings only** uses measured production for the rest of the current hour and assumes zero production afterwards. This limits planning for tomorrow.
+
+Leave **Forecast attribute** blank for automatic detection. HEMS tries `wh_period` (Wh), `watts` (W), `detailedHourly` and `detailedForecast` (rows with `period_start` and `pv_estimate` in kW), then `forecast`. Enter a different attribute name for a custom series. Both sensors share the attribute and unit settings.
+
+For a generic series, select W or kW for average power, Wh or kWh for interval energy. Use a map from ISO start timestamps to numbers, or rows like these in the selected attribute. The following example uses kW.
+
+```json
+[
+  {"start": "2027-01-15T11:00:00+01:00", "value": 1.8},
+  {"start": "2027-01-15T12:00:00+01:00", "value": 2.4}
+]
+```
+
+Use regular intervals of one hour or less, aligned to the hour. HEMS averages power and sums energy within each hour. Include UTC offsets to distinguish both autumn hours. Timestamps without an offset use Amsterdam time and skip ambiguous or nonexistent times. Missing future hours contribute zero solar power.
+
+#### EV scheduling
+
+Leave the EV inputs empty for a home without a charger. Select only power for observation. For scheduling, also choose the charging request and exactly one energy source.
+
+- **Energy delivered this session** needs a counter that resets on each connection. Set a target in AC kWh per session. A 15 kWh target with 4 kWh already delivered leaves 11 kWh to plan. Set the target to zero to disable scheduling.
+- **Energy still needed** supplies the remaining amount directly. It replaces the fixed session target. The source must decrease as charging progresses.
+
+On the EV planning screen select or enter the exact, case-sensitive states that indicate a request to charge, including active charging. For example, choose `connected_requesting` and `connected_charging` for a charger using those states. Binary inputs default to `on`. Other known states are idle. An unavailable request during scheduling makes the plan unavailable. Set maximum charging power and the next daily departure in Amsterdam time.
+
+Upgrading from 0.2.0 preserves the selected inverter, battery, Forecast.Solar entry, charger and price mappings. Use **Reconfigure** to switch sources. Changing the charging request entity clears the old state choices.
 
 ### Electricity price entities
 
@@ -97,7 +130,7 @@ For example, the following is a `prices` attribute for the **Same sensor** metho
 
 ### Optional dashboard card
 
-If installing from a checkout, copy [hems-plan-card.js](dashboard/hems-plan-card.js) to `www/hems-plan-card.js` in the Home Assistant configuration directory before restarting. Under **Settings → Dashboards → Resources**, register `/local/hems-plan-card.js?v=0.2.0` as a JavaScript module. Enable advanced mode in your profile if Resources is hidden. In a dashboard, add a **Manual** card with the following configuration. Change the entity ID if Home Assistant assigned a different one. A wide section or panel view gives the chart more room.
+If installing from a checkout, copy [hems-plan-card.js](dashboard/hems-plan-card.js) to `www/hems-plan-card.js` in the Home Assistant configuration directory before restarting. Under **Settings → Dashboards → Resources**, register `/local/hems-plan-card.js?v=0.3.0` as a JavaScript module. Enable advanced mode in your profile if Resources is hidden. In a dashboard, add a **Manual** card with the following configuration. Change the entity ID if Home Assistant assigned a different one. A wide section or panel view gives the chart more room.
 
 ```yaml
 type: custom:hems-plan-card
@@ -116,7 +149,7 @@ entity: sensor.hems_plan
 
 HEMS builds a 28-day average for each local hour from Recorder's hourly means. When an EV power sensor is selected, it pairs the household and charger readings by timestamp. Missing hours use typical demand or a live reading on a cold start. Live demand and PV correct up to the next 15 minutes within the current hour. Missing future solar falls back to zero. Missing current prices, stale household or battery readings, and infeasible plans make recommendations unavailable. Inverter readings older than 30 minutes are rejected during daylight. At night the planner can substitute zero with a warning.
 
-A bounded dynamic program jointly searches battery energy and delivered EV energy. It prioritises meeting the scheduled EV target, returning to the starting battery level and then minimising cost. If the grid constraint prevents restoring the original charge, the estimate accounts for the storage change at the average nonnegative import price including charging losses. Battery discharge is blocked during planned charging and during measured charging in the current interval. Starting or stopping a charge and changes to a selected price sensor trigger a refresh.
+A bounded dynamic program jointly searches battery energy and delivered EV energy. It prioritises meeting the scheduled EV target, returning to the starting battery level and then minimising cost. If the grid constraint prevents restoring the original charge, the estimate accounts for the storage change at the average nonnegative import price including charging losses. Battery discharge is blocked during planned charging and during measured charging in the current interval. Changes to price and forecast entities, battery limits, EV request or energy, and starting or stopping a charge trigger a refresh.
 
 Power values are approximate interval averages. They do not model per-phase limits, switching delays or minimum charger current. They must not be used directly as hardware setpoints. Actual equipment control, realised savings and Viessmann heat-pump scheduling are outside this release. Heat-pump demand currently contributes to the household forecast.
 

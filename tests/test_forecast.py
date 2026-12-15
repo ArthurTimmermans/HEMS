@@ -1,10 +1,16 @@
 """Tests for time-weighted demand, solar adapters and short-term correction."""
 
 from datetime import UTC, datetime, timedelta
+from types import MappingProxyType
 from unittest import TestCase
 from zoneinfo import ZoneInfo
 
-from custom_components.hems.forecast import forecast, load_profile, solar_profile
+from custom_components.hems.forecast import (
+    entity_solar,
+    forecast,
+    load_profile,
+    solar_profile,
+)
 
 HOUR = timedelta(hours=1)
 AMSTERDAM = ZoneInfo("Europe/Amsterdam")
@@ -85,6 +91,97 @@ class SolarProfileTest(TestCase):
         autumn = datetime(2027, 10, 31, tzinfo=UTC)
         raw = {"2027-10-31T02:00:00+02:00": 1, "2027-10-31T02:00:00+01:00": 2}
         self.assertEqual(solar_profile(raw), {autumn: 1, autumn + HOUR: 2})
+
+
+class EntitySolarTest(TestCase):
+    def test_native_priority_and_explicit_selection(self):
+        attrs = {
+            "wh_period": {START.isoformat(): 700},
+            "watts": {START.isoformat(): 500},
+            "forecast": {START.isoformat(): 2},
+        }
+        self.assertAlmostEqual(entity_solar(attrs)[START], 0.7)
+        self.assertEqual(entity_solar(attrs, "watts"), {START: 0.5})
+        self.assertEqual(entity_solar(attrs, " forecast "), {START: 2})
+        self.assertEqual(entity_solar(attrs, "missing"), {})
+        self.assertEqual(entity_solar(attrs | {"wh_period": {}}), {START: 0.5})
+
+    def test_solcast_read_only_attributes(self):
+        half_hourly = (
+            MappingProxyType({"period_start": START, "pv_estimate": 1}),
+            MappingProxyType({"period_start": START + HOUR / 2, "pv_estimate": 3}),
+        )
+        attrs = MappingProxyType(
+            {
+                "detailedHourly": ({"period_start": START, "pv_estimate": 1.99},),
+                "detailedForecast": half_hourly,
+                "custom": half_hourly,
+            }
+        )
+        self.assertEqual(entity_solar(attrs), {START: 1.99})
+        self.assertEqual(entity_solar(attrs, "detailedForecast"), {START: 2})
+        self.assertEqual(entity_solar(attrs, "custom", "Wh"), {START: 2})
+        self.assertEqual(entity_solar({"detailedForecast": half_hourly}), {START: 2})
+
+    def test_generic_maps_and_lists_in_power_or_interval_energy(self):
+        for unit, result in (("W", 0.75), ("kW", 750), ("Wh", 1.5), ("kWh", 1500)):
+            with self.subTest(unit=unit):
+                samples = {
+                    "2027-01-01T11:00:00+01:00": "500",
+                    "2027-01-01T10:30Z": 1000,
+                }
+                rows = [{"start": t, "value": v} for t, v in samples.items()]
+                self.assertEqual(
+                    entity_solar({"forecast": samples}, unit=unit), {START: result}
+                )
+                self.assertEqual(
+                    entity_solar({"pv": rows}, "pv", unit), {START: result}
+                )
+                self.assertEqual(
+                    entity_solar({"forecast": rows + [rows[-1]]}, unit=unit),
+                    {START: result},
+                )
+
+    def test_repeated_dutch_hours_and_invalid_local_hours(self):
+        autumn = datetime(2027, 10, 31, tzinfo=UTC)
+        rows = [
+            {"start": "2027-10-31T02:00:00+02:00", "value": 500},
+            {"start": "2027-10-31T02:00:00+01:00", "value": 1000},
+            {"start": "2027-10-31T02:00:00", "value": 300},
+            {"start": "2027-03-28T02:00:00", "value": 300},
+        ]
+        self.assertEqual(
+            entity_solar({"forecast": rows}, unit="W"), {autumn: 0.5, autumn + HOUR: 1}
+        )
+
+    def test_ignore_unusable_data_and_preserve_known_zero(self):
+        for raw in (None, "unknown", 14.5, {"2027-01-01": 20}, [], [12, 14]):
+            with self.subTest(raw=raw):
+                self.assertEqual(entity_solar({"forecast": raw}), {})
+        self.assertEqual(entity_solar({"forecast": {START: 8}}, unit="MW"), {})
+        self.assertEqual(entity_solar({"total_today": 5}), {})
+        rows = [
+            {"start": START, "value": 0},
+            {"start": "0001-01-01T00:00+01:00", "value": 1},
+            {"start": "invalid", "value": 1},
+            {"value": 2},
+            None,
+        ]
+        for value in (True, None, "NaN", "inf", -1, "unavailable"):
+            rows.append({"start": START + HOUR, "value": value})
+        self.assertEqual(entity_solar({"forecast": rows}), {START: 0})
+
+    def test_skip_daily_totals_and_overflowing_hours(self):
+        rows = [
+            {"start": START, "end": START + 24 * HOUR, "value": 10},
+            {"start": START + HOUR, "value": 1e308},
+            {"start": START + HOUR * 1.5, "value": 1e308},
+            {"start": START + HOUR * 2, "end": START + HOUR * 3, "value": 1},
+        ]
+        for unit in ("kWh", "kW"):
+            self.assertEqual(
+                entity_solar({"forecast": rows}, unit=unit), {START + 2 * HOUR: 1}
+            )
 
 
 class ForecastTest(TestCase):

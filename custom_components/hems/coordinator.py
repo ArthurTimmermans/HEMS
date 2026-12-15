@@ -24,11 +24,20 @@ from . import DOMAIN
 from .budget import BONUS_LIMIT_KWH
 from .engine import HOUR, Readings, calculate, household_history
 from .forecast import solar_profile
+from .measurements import (
+    ENERGY,
+    FORECAST_INPUTS,
+    LIMITS,
+    POWER,
+    available,
+    battery_percent,
+    reading,
+    solar_series,
+)
 from .prices import PRICE_INPUTS, entity_prices
 
 _LOGGER = logging.getLogger(__name__)
-POWER = {"W": 0.001, "kW": 1.0}
-ENERGY = {"Wh": 0.001, "kWh": 1.0}
+EV_INPUTS = ("ev_mode", "ev_power", "ev_energy", "ev_remaining")
 
 
 def _charging(state) -> bool | None:
@@ -71,7 +80,7 @@ class HemsCoordinator(DataUpdateCoordinator[tuple[str, dict]]):
         )
         watched = [
             self.settings[k]
-            for k in ("ev_mode", "ev_power", *PRICE_INPUTS)
+            for k in (*EV_INPUTS, *FORECAST_INPUTS, *LIMITS, *PRICE_INPUTS)
             if k in self.settings
         ]
         if watched:
@@ -80,57 +89,72 @@ class HemsCoordinator(DataUpdateCoordinator[tuple[str, dict]]):
             )
 
     def _state(self, key: str):
-        state = self.hass.states.get(self.settings[key])
-        if not state or state.state in ("unknown", "unavailable"):
-            raise ValueError(f"No reading for {key}")
-        return state
+        return self.hass.states.get(self.settings[key])
 
-    def _reading(self, key: str, units: dict[str, float], now: datetime) -> float:
-        state = self._state(key)
-        unit = state.attributes.get("unit_of_measurement")
-        if unit not in units:
-            raise ValueError(
-                f"Unexpected unit for {key}. Expected {' or '.join(units)}"
-            )
-        if key in ("solar_sensor", "load_sensor", "soc_sensor") and (
-            now - state.last_reported > timedelta(minutes=30)
-        ):
-            raise ValueError(f"Stale reading for {key}")
-        value = float(state.state) * units[unit]
-        if not isfinite(value) or value < 0:
-            raise ValueError(f"Invalid reading for {key}")
-        return value
+    def _production(self, now: datetime, warnings: list[str]) -> float:
+        pv = 0.0
+        for entity_id in self.settings["solar_sensor"]:
+            try:
+                pv += reading(
+                    self.hass.states.get(entity_id),
+                    "solar_sensor",
+                    POWER,
+                    now=now,
+                    inverted=self.settings["solar_inverted"],
+                )
+            except ValueError:
+                if is_up(self.hass, now):
+                    raise
+                message = "Missing inverter readings after sunset are treated as zero."
+                if message not in warnings:
+                    warnings.append(message)
+        return pv
 
     def _readings(self, now: datetime, warnings: list[str]) -> Readings:
         data = self.settings
-        mode = self._state("ev_mode").state if data["ev_target"] > 0 else "off"
-        if mode not in (
-            "on",
-            "off",
-            "connected_charging",
-            "connected_requesting",
-            "connected_finished",
-            "disconnected",
-        ):
-            raise ValueError("Unsupported EV connection state")
-        active = mode in ("on", "connected_charging", "connected_requesting")
-        try:
-            pv = self._reading("solar_sensor", POWER, now)
-        except ValueError:
-            if is_up(self.hass, now):
-                raise
-            warnings.append(
-                "Inverter offline after sunset. Current production assumed zero."
-            )
-            pv = 0.0
+        active = False
+        if "ev_remaining" in data or data.get("ev_target", 0) > 0:
+            mode = self._state("ev_mode")
+            if not available(mode):
+                raise ValueError("No EV charging request state")
+            active = mode.state in data["ev_active_states"]
         return Readings(
-            self._reading("load_sensor", POWER, now),
-            pv,
-            self._reading("soc_sensor", {"%": 1}, now),
-            self._reading("ev_power", POWER, now) if "ev_power" in data else 0,
-            active,
-            self._reading("ev_energy", ENERGY, now) if active else 0,
+            load_kw=reading(self._state("load_sensor"), "load_sensor", POWER, now=now),
+            solar_kw=self._production(now, warnings),
+            soc_pct=battery_percent(
+                self._state("soc_sensor"), data["capacity_kwh"], now
+            ),
+            ev_kw=reading(self._state("ev_power"), "ev_power", POWER)
+            if "ev_power" in data
+            else 0,
+            connected=active,
+            session_kwh=reading(self._state("ev_energy"), "ev_energy", ENERGY)
+            if active and "ev_energy" in data
+            else 0,
         )
+
+    def _planning_settings(self, readings: Readings, warnings: list[str]) -> dict:
+        """Apply live constraints to a single plan, preserving configured maxima."""
+        settings = dict(self.settings)
+        if readings.connected and "ev_remaining" in settings:
+            # Remaining demand is already net of any energy delivered.
+            settings["ev_target"] = reading(
+                self._state("ev_remaining"), "ev_remaining", ENERGY
+            )
+        for key, limit in LIMITS.items():
+            if key not in settings:
+                continue
+            try:
+                settings[limit] = min(
+                    settings[limit], reading(self._state(key), key, POWER)
+                )
+            except ValueError:
+                settings[limit] = 0.0
+                action = "charging" if limit == "charge_kw" else "discharging"
+                warnings.append(
+                    f"Battery limit unavailable. No battery {action} planned."
+                )
+        return settings
 
     async def _history(self, now: datetime) -> dict[int, float]:
         if "recorder" not in self.hass.config.components:
@@ -154,7 +178,21 @@ class HemsCoordinator(DataUpdateCoordinator[tuple[str, dict]]):
         self._profile_hour = hour
         return self._profile
 
-    async def _solar(self) -> dict[datetime, float]:
+    async def _solar(self, warnings: list[str]) -> dict[datetime, float]:
+        if self.settings["forecast_source"] == "none":
+            return {}
+        if self.settings["forecast_source"] == "entity":
+            solar = {}
+            for key in FORECAST_INPUTS:
+                if key not in self.settings:
+                    continue
+                series = solar_series(self._state(key), self.settings)
+                if not series:
+                    label = "Tomorrow’s" if key == "forecast_tomorrow" else "Primary"
+                    warnings.append(f"{label} solar forecast unavailable or invalid.")
+                # Separate tomorrow data only fills gaps in the primary series.
+                solar = series | solar
+            return solar
         try:
             async with asyncio.timeout(10):
                 data = await self.hass.services.async_call(
@@ -179,14 +217,18 @@ class HemsCoordinator(DataUpdateCoordinator[tuple[str, dict]]):
             exported = 0.0
             if "export_meter" in self.settings:
                 try:
-                    exported = self._reading("export_meter", ENERGY, now)
+                    exported = reading(
+                        self._state("export_meter"), "export_meter", ENERGY
+                    )
                 except ValueError:
                     exported = BONUS_LIMIT_KWH
                     warnings.append("Export meter unavailable. ZonneBonus excluded.")
             prices = entity_prices(
                 self.settings, self.hass.states.get, now, warnings, exported
             )
-            history, solar = await asyncio.gather(self._history(now), self._solar())
+            history, solar = await asyncio.gather(
+                self._history(now), self._solar(warnings)
+            )
             readings = self._readings(now, warnings)
             # Never serve a previous-hour recommendation if a request crossed the boundary.
             if dt_util.utcnow() >= prices[0].start + HOUR:
@@ -195,7 +237,7 @@ class HemsCoordinator(DataUpdateCoordinator[tuple[str, dict]]):
                 )
             data = await self.hass.async_add_executor_job(
                 calculate,
-                self.settings,
+                self._planning_settings(readings, warnings),
                 now,
                 prices,
                 readings,

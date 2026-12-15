@@ -10,19 +10,37 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
 DOMAIN = "hems"
+CONFIG_MINOR_VERSION = 3
 PLATFORMS = ["sensor"]
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Preserve existing entity mappings. A former web source needs user selection."""
-    if entry.version == 1 and entry.minor_version == 1:
-        data = dict(entry.data)
+    if entry.version != 1 or entry.minor_version >= CONFIG_MINOR_VERSION:
+        return
+    data = dict(entry.data)
+    if entry.minor_version == 1:
         if old := data.pop("prices_sensor", None):
             data.update(import_sensor=old, export_mode="paired")
         elif old := data.pop("budget_sensor", None):
             data.update(import_sensor=old, export_mode="budget")
         data.pop("fee_net", None)
-        hass.config_entries.async_update_entry(entry, data=data, minor_version=2)
+
+    # Through 0.2 the setup accepted one inverter and a Forecast.Solar entry.
+    data.update(
+        forecast_source="forecast_solar",
+        solar_sensor=[data["solar_sensor"]],
+        solar_inverted=False,
+    )
+    if mode := data.get("ev_mode"):
+        data["ev_active_states"] = (
+            ["on"]
+            if mode.startswith("binary_sensor.")
+            else ["on", "connected_charging", "connected_requesting"]
+        )
+    hass.config_entries.async_update_entry(
+        entry, data=data, minor_version=CONFIG_MINOR_VERSION
+    )
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

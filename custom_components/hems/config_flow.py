@@ -15,31 +15,90 @@ from homeassistant.helpers.selector import (
     EntitySelector,
     NumberSelector,
     SelectSelector,
+    TextSelector,
     TimeSelector,
 )
 from homeassistant.util import dt as dt_util
 
-from . import DOMAIN
+from . import CONFIG_MINOR_VERSION, DOMAIN
+from .measurements import (
+    CHARGE,
+    ENERGY,
+    FORECAST_INPUTS,
+    LIMITS,
+    POWER,
+    UNAVAILABLE,
+    available,
+    battery_percent,
+    reading,
+    solar_series,
+)
 from .planner import Config
 from .prices import PRICE_INPUTS, entity_prices, read_series
 
-POWER = EntitySelector({"filter": {"domain": "sensor", "device_class": "power"}})
 SENSOR = EntitySelector({"filter": {"domain": "sensor"}})
+NUMERIC = EntitySelector({"filter": {"domain": ["sensor", "number", "input_number"]}})
 SOURCES = vol.Schema(
     {
-        vol.Required("load_sensor"): POWER,
-        vol.Required("solar_sensor"): POWER,
-        vol.Required("soc_sensor"): SENSOR,
-        vol.Required("forecast_entry"): ConfigEntrySelector(
-            {"integration": "forecast_solar"}
+        vol.Required("load_sensor"): SENSOR,
+        vol.Required("solar_sensor"): EntitySelector(
+            {"filter": {"domain": "sensor"}, "multiple": True}
         ),
-        vol.Optional("ev_power"): POWER,
+        vol.Required("solar_inverted", default=False): BooleanSelector(),
+        vol.Required("soc_sensor"): SENSOR,
+        vol.Required("forecast_source", default="entity"): SelectSelector(
+            {
+                "options": ["entity", "forecast_solar", "none"],
+                "translation_key": "forecast_source",
+                "mode": "dropdown",
+            }
+        ),
+        vol.Optional("ev_power"): SENSOR,
         vol.Optional("ev_mode"): EntitySelector(
-            {"filter": {"domain": ["sensor", "binary_sensor"]}}
+            {
+                "filter": {
+                    "domain": [
+                        "sensor",
+                        "binary_sensor",
+                        "select",
+                        "input_select",
+                        "input_boolean",
+                    ]
+                }
+            }
         ),
         vol.Optional("ev_energy"): SENSOR,
+        vol.Optional("ev_remaining"): NUMERIC,
     }
 )
+FORECAST = {
+    "entity": vol.Schema(
+        {
+            vol.Required("forecast_sensor"): SENSOR,
+            vol.Optional("forecast_tomorrow"): SENSOR,
+            vol.Optional("forecast_attribute"): TextSelector(),
+            vol.Required("forecast_unit", default="kW"): SelectSelector(
+                {"options": [*POWER, *ENERGY], "mode": "dropdown"}
+            ),
+        }
+    ),
+    "forecast_solar": vol.Schema(
+        {
+            vol.Required("forecast_entry"): ConfigEntrySelector(
+                {"integration": "forecast_solar"}
+            )
+        }
+    ),
+}
+MEASUREMENTS = {
+    "load_sensor": (POWER, "invalid_power"),
+    "solar_sensor": (POWER, "invalid_power"),
+    "soc_sensor": (CHARGE, "invalid_soc"),
+    "ev_power": (POWER, "invalid_power"),
+    "ev_energy": (ENERGY, "invalid_energy"),
+    "ev_remaining": (ENERGY, "invalid_energy"),
+    **{key: (POWER, "invalid_power") for key in LIMITS},
+}
 
 
 def number(
@@ -67,15 +126,14 @@ EQUIPMENT = vol.Schema(
         ),
         vol.Required("charge_kw", default=DEFAULTS.charge_kw): number("kW", 50),
         vol.Required("discharge_kw", default=DEFAULTS.discharge_kw): number("kW", 50),
+        vol.Optional("charge_limit_sensor"): NUMERIC,
+        vol.Optional("discharge_limit_sensor"): NUMERIC,
         vol.Required("efficiency", default=DEFAULTS.efficiency): number("", 1, 0.1),
         vol.Required("wear_per_kwh", default=DEFAULTS.wear_per_kwh): number(
             "€/kWh", 1, step=0.001
         ),
         vol.Required("grid_kw", default=DEFAULTS.grid_kw): number("kW", 100, 0.1),
         vol.Required("curtail", default=True): BooleanSelector(),
-        vol.Required("ev_target", default=0): number("kWh", 200, step=0.1),
-        vol.Required("ev_max_kw", default=11): number("kW", 43, 0.1),
-        vol.Required("ready_by", default="07:00:00"): TimeSelector(),
     }
 )
 PRICES = vol.Schema(
@@ -122,7 +180,7 @@ EXPORT = {
 class HemsConfigFlow(ConfigFlow, domain=DOMAIN):
     """Use the same forms for initial setup and reconfiguration."""
 
-    MINOR_VERSION = 2
+    MINOR_VERSION = CONFIG_MINOR_VERSION
 
     def __init__(self) -> None:
         self.settings: dict[str, Any] = {}
@@ -138,6 +196,10 @@ class HemsConfigFlow(ConfigFlow, domain=DOMAIN):
         existing = {}
         if self.source == SOURCE_RECONFIGURE:
             existing = dict(self._get_reconfigure_entry().data)
+            if step == "charger" and self.settings["ev_mode"] != existing.get(
+                "ev_mode"
+            ):
+                existing.pop("ev_active_states", None)
         return self.async_show_form(
             step_id=step,
             data_schema=self.add_suggested_values_to_schema(
@@ -149,29 +211,155 @@ class HemsConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(self, user_input=None) -> ConfigFlowResult:
         return await self.async_step_user(user_input)
 
+    def _measurement_errors(self, data: dict) -> dict[str, str]:
+        """Validate units directly, including sensors without a device class."""
+        # Include earlier selections in duplicate checks, but only validate
+        # readings that are editable on this step.
+        selected = self.settings | data
+        ids = []
+        errors = {}
+        for key in (*MEASUREMENTS, "ev_mode"):
+            if key not in selected:
+                continue
+            entities = selected[key] if key == "solar_sensor" else [selected[key]]
+            ids.extend(entities)
+            if key not in data or key == "ev_mode":
+                continue
+            units, error = MEASUREMENTS[key]
+            if not entities:
+                errors[key] = error
+            for entity_id in entities:
+                state = self.hass.states.get(entity_id)
+                # A sleeping inverter or disconnected car may have no reading yet.
+                if not available(state):
+                    continue
+                try:
+                    value = reading(
+                        state,
+                        key,
+                        units,
+                        inverted=key == "solar_sensor" and data["solar_inverted"],
+                    )
+                    if (
+                        key == "soc_sensor"
+                        and state.attributes["unit_of_measurement"] == "%"
+                        and value > 100
+                    ):
+                        errors[key] = error
+                except ValueError:
+                    errors[key] = error
+        if len(set(ids)) != len(ids):
+            return {"base": "duplicate_sensor"}
+        if self._has_own_sensor(ids):
+            return {"base": "own_sensor"}
+        return errors
+
     async def async_step_user(self, user_input=None) -> ConfigFlowResult:
         if user_input is None:
             return self._form("user", SOURCES)
-        selected = [
-            value for key, value in user_input.items() if key != "forecast_entry"
-        ]
-        if len(set(selected)) != len(selected):
-            return self._form("user", SOURCES, {"base": "duplicate_sensor"}, user_input)
-        if self._has_own_sensor(selected):
-            return self._form("user", SOURCES, {"base": "own_sensor"}, user_input)
-        if any(key in user_input for key in ("ev_mode", "ev_energy")) and not all(
-            key in user_input for key in ("ev_mode", "ev_energy", "ev_power")
+        energy = {"ev_energy", "ev_remaining"}.intersection(user_input)
+        if (energy or "ev_mode" in user_input) and (
+            len(energy) != 1
+            or "ev_power" not in user_input
+            or "ev_mode" not in user_input
         ):
             return self._form("user", SOURCES, {"base": "missing_ev"}, user_input)
+        if errors := self._measurement_errors(user_input):
+            return self._form("user", SOURCES, errors, user_input)
         self.settings = dict(user_input)
+        if self.settings["forecast_source"] == "none":
+            return await self.async_step_equipment()
+        return await self.async_step_forecast()
+
+    async def async_step_forecast(self, user_input=None) -> ConfigFlowResult:
+        schema = FORECAST[self.settings["forecast_source"]]
+        if user_input is None:
+            return self._form("forecast", schema)
+        ids = [user_input[key] for key in FORECAST_INPUTS if key in user_input]
+        if len(set(ids)) != len(ids):
+            return self._form(
+                "forecast", schema, {"base": "duplicate_sensor"}, user_input
+            )
+        if self._has_own_sensor(ids):
+            return self._form("forecast", schema, {"base": "own_sensor"}, user_input)
+        for key in FORECAST_INPUTS:
+            if key not in user_input:
+                continue
+            state = self.hass.states.get(user_input[key])
+            if key == "forecast_tomorrow" and not available(state):
+                continue
+            if not solar_series(state, user_input):
+                return self._form(
+                    "forecast", schema, {key: "invalid_forecast"}, user_input
+                )
+        self.settings.update(user_input)
         return await self.async_step_equipment()
 
     async def async_step_equipment(self, user_input=None) -> ConfigFlowResult:
         if user_input is None:
             return self._form("equipment", EQUIPMENT)
-        if user_input["ev_target"] > 0 and "ev_mode" not in self.settings:
+        if errors := self._measurement_errors(user_input):
+            return self._form("equipment", EQUIPMENT, errors, user_input)
+        state = self.hass.states.get(self.settings["soc_sensor"])
+        if available(state) and state.attributes.get("unit_of_measurement") in ENERGY:
+            try:
+                battery_percent(state, user_input["capacity_kwh"])
+            except ValueError:
+                return self._form(
+                    "equipment",
+                    EQUIPMENT,
+                    {"capacity_kwh": "invalid_capacity"},
+                    user_input,
+                )
+        self.settings.update(user_input)
+        if "ev_mode" in self.settings:
+            return await self.async_step_charger()
+        return await self.async_step_prices()
+
+    def _charger_schema(self) -> vol.Schema:
+        """Suggest the integration's own raw states, allowing custom strings."""
+        mode = self.settings["ev_mode"]
+        state = self.hass.states.get(mode)
+        binary = mode.startswith(("binary_sensor.", "input_boolean."))
+        options = ["on", "off"] if binary else []
+        if not binary and state:
+            choices = state.attributes.get("options")
+            if isinstance(choices, (list, tuple)):
+                options = [
+                    value
+                    for value in choices
+                    if isinstance(value, str) and value not in UNAVAILABLE
+                ]
+            if available(state) and state.state not in options:
+                options.append(state.state)
+        fields = {
+            vol.Required(
+                "ev_active_states", default=["on"] if binary else vol.UNDEFINED
+            ): SelectSelector(
+                {
+                    "options": options,
+                    "mode": "dropdown",
+                    "multiple": True,
+                    "custom_value": not binary,
+                }
+            )
+        }
+        if "ev_energy" in self.settings:
+            fields[vol.Required("ev_target", default=0)] = number("kWh", 200, step=0.1)
+        fields[vol.Required("ev_max_kw", default=11)] = number("kW", 43, 0.1)
+        fields[vol.Required("ready_by", default="07:00:00")] = TimeSelector()
+        return vol.Schema(fields)
+
+    async def async_step_charger(self, user_input=None) -> ConfigFlowResult:
+        schema = self._charger_schema()
+        if user_input is None:
+            return self._form("charger", schema)
+        states = user_input["ev_active_states"]
+        if not states or any(
+            not value.strip() or value in UNAVAILABLE for value in states
+        ):
             return self._form(
-                "equipment", EQUIPMENT, {"ev_target": "missing_ev"}, user_input
+                "charger", schema, {"ev_active_states": "invalid_ev_states"}, user_input
             )
         self.settings.update(user_input)
         return await self.async_step_prices()

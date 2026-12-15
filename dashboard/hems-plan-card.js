@@ -198,7 +198,7 @@ const css = `
   }
 `;
 
-const devices = { sun: "Solis solar", battery: "Marstek battery", car: "Zaptec EV", grid: "Grid" };
+const devices = { sun: "Solar panels", battery: "Home battery", car: "EV charger", grid: "Grid" };
 const template = document.createElement("template");
 template.innerHTML = `
 <style>${css}</style>
@@ -421,9 +421,12 @@ class HemsPlanCard extends HTMLElement {
     }
     this.$("#alerts").hidden = !warnings.length;
     this.text("alerts", warnings.join(" "));
+    const evBaseline = a.steps.some((step) => step.ev_kw > 0)
+      ? " and charges the same EV energy as early as possible"
+      : "";
     this.text(
       "details",
-      `Read-only forecast. The ${eur(a.baseline)} baseline keeps the battery idle and charges the same EV energy as early as possible. Plan cost includes battery wear${a.terminal_adjustment ? " and the change in stored energy" : ""}.`,
+      `Read-only forecast. The ${eur(a.baseline)} baseline keeps the battery idle${evBaseline}. Plan cost includes battery wear${a.terminal_adjustment ? " and the change in stored energy" : ""}.`,
     );
 
     // Time-proportional widths keep the first partial hour honest.

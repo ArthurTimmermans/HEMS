@@ -4,22 +4,42 @@
     "step": {
       "user": {
         "title": "Connect your household measurements",
-        "description": "HEMS makes read-only recommendations. It never sends commands to your equipment. Choose the sensors that represent the entire installation.",
+        "description": "HEMS recommends a schedule without controlling your equipment. Leave the EV fields blank if you do not have a charger.",
         "data": {
           "load_sensor": "Household consumption including EV",
           "solar_sensor": "Solar AC output",
-          "soc_sensor": "Battery state of charge (%)",
-          "forecast_entry": "Forecast.Solar installation",
+          "solar_inverted": "All solar sensors report generation as negative",
+          "soc_sensor": "Battery charge or remaining energy",
+          "forecast_source": "Solar forecast source",
           "ev_power": "EV charging power",
-          "ev_mode": "Charger mode or charging requested",
-          "ev_energy": "Energy delivered this session"
+          "ev_mode": "EV charging request",
+          "ev_energy": "Energy delivered this session",
+          "ev_remaining": "Energy still needed"
         },
         "data_description": {
-          "load_sensor": "Gross W or kW including the car, excluding battery charging. Avoid net grid power.",
-          "solar_sensor": "Use measured inverter output in W or kW.",
-          "ev_power": "Use this to remove charging from historical demand and block battery discharge during charging.",
-          "ev_mode": "For EV planning, select Zaptec charger mode or a binary demand sensor and fill in all three EV inputs.",
-          "ev_energy": "The current session total in Wh or kWh. This counter must reset for each new session."
+          "load_sensor": "Use gross consumption in W or kW, including the car and excluding battery charging. Avoid net grid power.",
+          "solar_sensor": "HEMS adds the measured outputs in W or kW. Choose either a total or individual sensors to avoid counting the same power twice.",
+          "soc_sensor": "Use a percentage or remaining energy in Wh or kWh. HEMS converts energy to a percentage using the battery capacity you enter.",
+          "ev_power": "Use W or kW. This reading alone lets HEMS account for charging without scheduling it.",
+          "ev_mode": "For scheduling, choose a binary sensor, sensor or select entity that indicates a request to charge. Also select charging power and one energy input below.",
+          "ev_energy": "Choose a Wh or kWh counter that resets each time you plug in.",
+          "ev_remaining": "Alternatively, choose the remaining Wh or kWh. This replaces the session target."
+        }
+      },
+      "forecast": {
+        "title": "Connect your solar forecast",
+        "description": "HEMS needs a series of production estimates with timestamps. A daily total alone cannot show when solar power will be available.",
+        "data": {
+          "forecast_entry": "Forecast.Solar installation",
+          "forecast_sensor": "Forecast for today or multiple days",
+          "forecast_tomorrow": "Separate forecast for tomorrow",
+          "forecast_attribute": "Forecast attribute",
+          "forecast_unit": "Unit for custom forecast data"
+        },
+        "data_description": {
+          "forecast_tomorrow": "Leave blank if the first sensor also includes tomorrow.",
+          "forecast_attribute": "Leave blank to detect wh_period, watts, detailedHourly, detailedForecast or forecast automatically.",
+          "forecast_unit": "Only for custom lists or timestamped values. Choose W or kW for power, Wh or kWh for energy per interval."
         }
       },
       "equipment": {
@@ -30,16 +50,29 @@
           "reserve_pct": "Minimum battery charge",
           "charge_kw": "Maximum charge power",
           "discharge_kw": "Maximum discharge power",
+          "charge_limit_sensor": "Current battery charge limit",
+          "discharge_limit_sensor": "Current battery discharge limit",
           "efficiency": "Round-trip efficiency (0.90 = 90%)",
           "wear_per_kwh": "Wear per discharged kWh",
           "grid_kw": "Maximum grid import or export",
-          "curtail": "Allow solar curtailment in the simulation",
+          "curtail": "Allow solar curtailment in the simulation"
+        },
+        "data_description": {
+          "charge_limit_sensor": "Optional limit in W or kW. It can only lower the maximum. If the selected sensor is unavailable, HEMS schedules no charging.",
+          "discharge_limit_sensor": "Optional limit in W or kW. It can only lower the maximum. If the selected sensor is unavailable, HEMS schedules no discharging."
+        }
+      },
+      "charger": {
+        "title": "Plan EV charging",
+        "data": {
+          "ev_active_states": "States that request charging",
           "ev_target": "Total energy target per EV session",
           "ev_max_kw": "Maximum EV charging power",
           "ready_by": "Next departure (Amsterdam time)"
         },
         "data_description": {
-          "ev_target": "Set to zero to skip EV scheduling. Otherwise, delivered session energy counts toward this target."
+          "ev_active_states": "Choose or enter the raw states exactly as shown in Developer Tools, including the charging state. Case matters. HEMS treats other known states as idle.",
+          "ev_target": "HEMS subtracts the energy already delivered this session. Zero disables scheduling."
         }
       },
       "prices": {
@@ -84,9 +117,15 @@
     },
     "error": {
       "duplicate_sensor": "Choose a separate sensor for each measurement.",
-      "missing_ev": "For EV scheduling select power, charger mode and session energy. Otherwise keep the target at zero.",
+      "missing_ev": "For EV scheduling, select charging power and a charging request. Choose either energy delivered or energy remaining.",
       "invalid_prices": "Check the price values, units and timestamps. Import and export rates must both cover the current hour.",
-      "own_sensor": "HEMS cannot use its own sensors as inputs. Choose an independent measurement."
+      "own_sensor": "HEMS cannot use its own sensors as inputs. Choose an independent measurement.",
+      "invalid_power": "Choose a sensor that reports power in W or kW.",
+      "invalid_capacity": "Stored energy exceeds the capacity entered. Check the battery capacity and the selected sensor.",
+      "invalid_soc": "Choose battery charge in percent or remaining energy in Wh or kWh.",
+      "invalid_energy": "Choose a sensor that reports energy in Wh or kWh.",
+      "invalid_forecast": "Choose a forecast with usable values and timestamps. A daily total alone is insufficient.",
+      "invalid_ev_states": "Choose at least one valid state. Leave out unknown and unavailable."
     },
     "abort": {
       "single_instance_allowed": "HEMS is already configured. Use Reconfigure to change it.",
@@ -94,6 +133,13 @@
     }
   },
   "selector": {
+    "forecast_source": {
+      "options": {
+        "entity": "Home Assistant forecast sensor",
+        "forecast_solar": "Forecast.Solar",
+        "none": "Live readings only, assume zero future solar output"
+      }
+    },
     "export_mode": {
       "options": {
         "sensor": "Net export price from a separate sensor",
