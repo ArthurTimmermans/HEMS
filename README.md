@@ -12,12 +12,24 @@ With Python 3.13 or 3.14 and timezone data installed, run `python -m scripts.pre
 
 ## Install
 
-Tested with Home Assistant Core 2026.12.2. The repository uses the [HACS integration layout](https://www.hacs.xyz/docs/publish/integration/). The **Verify HEMS** workflow provides an installation ZIP and a standalone HTML preview in the successful run’s **Artifacts** section. To build the ZIP locally, run `python -m scripts.package`. It includes the integration and optional dashboard card with paths relative to the Home Assistant configuration directory.
+Tested with Home Assistant Core 2026.12.2. The repository uses the [HACS integration layout](https://www.hacs.xyz/docs/publish/integration/). The **Verify HEMS** workflow provides an installation ZIP and a standalone HTML preview in the successful run’s **Artifacts** section. To build the ZIP locally, run `python -m scripts.package`. The ZIP contains the integration, both dashboard views and the plan card under `custom_components/hems`.
 
 1. Extract the installation ZIP into the Home Assistant configuration directory, or copy the complete `custom_components/hems` directory under the Home Assistant configuration directory, keeping the path `custom_components/hems/manifest.json`. Restart Home Assistant after copying the files.
 2. Set up your existing price, equipment and optional solar forecast integrations in Home Assistant. Enable Recorder statistics on household and charger power for demand forecasting.
 3. Go to **Settings → Devices & services → Add integration → HEMS**. The setup forms support Dutch and English. Choose **Reconfigure** on the HEMS entry to adjust settings later.
-4. Check the Plan sensor, its warnings, import and export prices against your contract, and forecast values against the device sensors. The optional card below displays the same data.
+4. Open **HEMS** in the sidebar. Check the warnings on **Plan**, compare the prices with your contract and check **Live** against your equipment.
+
+### Built-in dashboard
+
+When HEMS loads, it adds a read-only dashboard to Home Assistant. The dashboard and its [plan card](custom_components/hems/frontend/hems-plan-card.js) ship with the integration. No separate frontend download, resource registration or YAML configuration is needed.
+
+- **Plan** shows the hourly price and power charts, forecast totals, expected costs, warnings and proposed device actions. It uses the Plan sensor assigned to this HEMS entry.
+- **Live** shows the selected household meter, each inverter, battery level and the current import and export rates calculated by HEMS. It uses the original units and signs of the measurements. With Home Assistant History enabled, it includes 24-hour power graphs. The charger section appears only when EV power is configured. Both views distinguish observation from scheduling.
+- **Extra dashboard readings (optional)** on the first setup or reconfiguration screen adds net grid power, measured battery charge and discharge power, stored energy and tomorrow’s total solar forecast. These readings only affect the display. HEMS can find tomorrow’s energy sensor automatically for the selected Forecast.Solar installation or use a separate tomorrow forecast sensor with a Wh or kWh state.
+
+Change devices via **Settings → Devices & services → HEMS → Reconfigure**. The dashboard follows these settings and looks up HEMS outputs in the entity registry, so another home can use different entity names. When an upstream input gets a new entity ID, select it again in HEMS. Disabling or removing HEMS removes its sidebar panel. The sensors can also run on an installation without the frontend.
+
+**Upgrading from 0.3 or earlier.** Update HEMS and restart Home Assistant. The dashboard is generated from the installed version and the browser gets a new card URL whenever its contents change. Refresh an already open tab if it still shows the previous version. HEMS leaves existing dashboards, files and resources alone. If a dashboard already has the title HEMS, the new sidebar entry is **HEMS (managed)**. Its normal paths are `/hems-energy/plan` and `/hems-energy/live`. If that dashboard address is taken, HEMS chooses a free numbered suffix. You can keep a manually created dashboard for custom layouts or hide it after comparing both views.
 
 ### Equipment and forecast entities
 
@@ -128,12 +140,12 @@ For example, the following is a `prices` attribute for the **Same sensor** metho
 - Price and forecast changes trigger a refresh. If a separate forecast goes offline, the plan uses the remaining matched hours and reports a warning. A missing current rate makes the plan unavailable. With only current rates, expect a single interval and limited battery scheduling.
 - Upgrading from 0.1.0 preserves paired and Budget sensor selections. A previous direct web configuration needs **Reconfigure** to select a Home Assistant price entity. The old HEMS purchase surcharge is discarded.
 
-### Optional dashboard card
+### Using the card on another dashboard
 
-If installing from a checkout, copy [hems-plan-card.js](dashboard/hems-plan-card.js) to `www/hems-plan-card.js` in the Home Assistant configuration directory before restarting. Under **Settings → Dashboards → Resources**, register `/local/hems-plan-card.js?v=0.3.0` as a JavaScript module. Enable advanced mode in your profile if Resources is hidden. In a dashboard, add a **Manual** card with the following configuration. Change the entity ID if Home Assistant assigned a different one. A wide section or panel view gives the chart more room.
+While HEMS is loaded you can also add a **Manual** card to another dashboard. Use the actual Plan entity ID shown under **Settings → Devices & services → HEMS**. A wide section or panel view gives the chart more room. Existing `custom:hems-plan-card` cards remain compatible. The managed dashboard uses its own element name so an older manual resource cannot replace its card.
 
 ```yaml
-type: custom:hems-plan-card
+type: custom:hems-managed-plan-card
 entity: sensor.hems_plan
 ```
 
@@ -162,8 +174,9 @@ python -m pip install -r requirements-dev.txt
 ruff check .
 ruff format --check .
 python -m pytest -q
-node --check dashboard/hems-plan-card.js
+node --check custom_components/hems/frontend/hems-plan-card.js
 python -m scripts.preview
+python -m scripts.package
 ```
 
 The tests use synthetic data, start an isolated Home Assistant core for configuration and sensor tests, and prevent outbound connections in the lifecycle tests. The planner and preview need only the Python standard library.

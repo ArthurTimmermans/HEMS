@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from importlib import import_module
 from typing import TYPE_CHECKING
 
@@ -12,6 +13,7 @@ if TYPE_CHECKING:
 DOMAIN = "hems"
 CONFIG_MINOR_VERSION = 3
 PLATFORMS = ["sensor"]
+_LOGGER = logging.getLogger(__name__)
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -59,6 +61,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await coordinator.async_config_entry_first_refresh()
     coordinator.start_listeners()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    if "frontend" in hass.config.components and not (
+        hass.config.safe_mode or hass.config.recovery_mode
+    ):
+        # Lovelace is optional. A frontend API change must never stop planning.
+        try:
+            dashboard = await hass.async_add_import_executor_job(
+                import_module, ".dashboard", __package__
+            )
+            await dashboard.async_setup_dashboard(hass, entry)
+        except Exception:
+            _LOGGER.exception("Could not register the HEMS dashboard")
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

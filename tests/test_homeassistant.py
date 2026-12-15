@@ -1,16 +1,28 @@
 """Exercise the installed integration in an isolated Home Assistant core."""
 
+import json
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from types import MappingProxyType
 from unittest.mock import AsyncMock, patch
 
 import pytest
 import pytest_asyncio
 from homeassistant import bootstrap, config_entries, loader
+from homeassistant.components import frontend, lovelace
+from homeassistant.components.http.config import _DEFAULT_CONFIG
+from homeassistant.components.http.cors import setup_cors
+from homeassistant.components.http.server import make_server
+from homeassistant.components.lovelace.dashboard import LovelaceStorage
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, SupportsResponse
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.json import json_bytes
+
+from custom_components.hems.dashboard import CARD_FILE, CARD_URL, DASHBOARD_PATH
 
 NOW = datetime(2027, 1, 1, 11, 15, tzinfo=UTC)
 STARTS = [(NOW.replace(minute=0) + timedelta(hours=i)).isoformat() for i in range(4)]
@@ -902,3 +914,245 @@ async def test_stored_energy_must_fit_capacity_and_limits_are_independent(hass):
     await hass.async_block_till_done()
     assert hass.states.get("sensor.hems_plan").attributes["soc_pct"] == 100
     assert await hass.config_entries.async_unload(result["result"].entry_id)
+
+
+@pytest.mark.asyncio
+async def test_optional_dashboard_measurements(hass):
+    """Live sensors survive reconfiguration and cannot change the shadow plan."""
+    boards, forecast = _frontend(hass)
+    prices = {"import_sensor": "sensor.rates", "export_mode": "paired"}
+    dashboard = {
+        "grid_power_sensor": "sensor.grid",
+        "battery_charge_sensor": "sensor.charge",
+        "battery_discharge_sensor": "sensor.discharge",
+        "stored_energy_sensor": "sensor.stored",
+        "solar_tomorrow_sensor": "sensor.total",
+    }
+    for sensor, value, unit in (
+        ("sensor.grid", "-350", "W"),
+        ("sensor.charge", "0", "W"),
+        ("sensor.discharge", "-0.8", "kW"),
+        ("sensor.stored", "2540", "Wh"),
+        ("sensor.total", "8.9", "kWh"),
+    ):
+        hass.states.async_set(sensor, value, {"unit_of_measurement": unit})
+    entry = await _configure(hass, prices, sources=SOURCES | {"dashboard": dashboard})
+    assert "dashboard" not in entry.data
+    assert dashboard.items() <= entry.data.items()
+    live = (await boards[DASHBOARD_PATH].async_load(False))["views"][1]
+    assert set(dashboard.values()) <= _tiles(live).keys()
+    plan = hass.states.get("sensor.hems_plan")
+    hass.states.async_set("sensor.grid", STATE_UNAVAILABLE)
+    hass.states.async_set("sensor.total", STATE_UNAVAILABLE)
+    await hass.async_block_till_done()
+    forecast.assert_awaited_once()
+    assert hass.states.get("sensor.hems_plan") is plan
+
+    flow = hass.config_entries.flow
+    form = await flow.async_init(
+        "hems", context={"source": "reconfigure", "entry_id": entry.entry_id}
+    )
+    section = form["data_schema"].schema["dashboard"]
+    assert section.options["collapsed"]
+    assert {
+        key.schema: key.description["suggested_value"] for key in section.schema.schema
+    } == dashboard
+    key = form["flow_id"]
+    for field, value, error in [
+        ("grid_power_sensor", "sensor.stored", {"dashboard": "invalid_power"}),
+        ("stored_energy_sensor", "sensor.charge", {"dashboard": "invalid_energy"}),
+        ("battery_charge_sensor", "sensor.house", {"base": "duplicate_sensor"}),
+        ("grid_power_sensor", "sensor.hems_planned_grid_power", {"base": "own_sensor"}),
+    ]:
+        form = await flow.async_configure(key, SOURCES | {"dashboard": {field: value}})
+        assert form["errors"] == error
+    flow.async_abort(key)
+
+    await _configure(
+        hass, prices, sources=SOURCES | {"dashboard": {}}, reconfigure=entry
+    )
+    assert dashboard.keys().isdisjoint(entry.data)
+    live = (await boards[DASHBOARD_PATH].async_load(False))["views"][1]
+    assert set(dashboard.values()).isdisjoint(_tiles(live))
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+def _frontend(hass, mode="storage"):
+    """Use HA's real HTTP router, panel and Lovelace registries without a socket."""
+    hass.http = make_server(hass, _DEFAULT_CONFIG)
+    setup_cors(hass.http.app, [])
+    hass.data[frontend.DATA_EXTRA_MODULE_URL] = frontend.UrlManager(
+        lambda *_: None, ["/local/user.js"]
+    )
+    ui = hass.data[lovelace.LOVELACE_DATA] = lovelace.LovelaceData(mode, {}, None, {})
+    hass.config.components.add("frontend")
+    forecast = _measurements(hass)
+    _price(hass, "sensor.rates", 0.3, prices=_rows(0, 4, 0.3, buy=0.3, sell=0.1))
+    return ui.dashboards, forecast
+
+
+def _tiles(view):
+    return {
+        card["entity"]: card
+        for section in view["sections"]
+        for card in section["cards"]
+        if card["type"] == "tile"
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["storage", "yaml"])
+async def test_managed_dashboard_lifecycle(hass, mode):
+    """Follow entity selections and registry IDs across reconfigure and removal."""
+    dashboards, _ = _frontend(hass, mode)
+    modules = hass.data[frontend.DATA_EXTRA_MODULE_URL]
+    registry = er.async_get(hass)
+    registry.async_get_or_create(
+        "sensor", "other", "unrelated", suggested_object_id="hems_plan"
+    )
+    registry.async_get_or_create(
+        "sensor",
+        "forecast_solar",
+        "forecast_id_energy_production_tomorrow",
+        suggested_object_id="roof_estimate",
+    )
+    prices = {"import_sensor": "sensor.rates", "export_mode": "paired"}
+    entry = await _configure(hass, prices)
+    board = dashboards[DASHBOARD_PATH]
+    panel = hass.data[frontend.DATA_PANELS][DASHBOARD_PATH]
+    assert panel.component_name == "lovelace" and panel.show_in_sidebar
+    assert panel.sidebar_title == "HEMS" and panel.config == {"mode": "yaml"}
+    assert await board.async_get_info() == {"mode": "yaml", "views": 2}
+    with pytest.raises(HomeAssistantError):
+        await board.async_save({})
+    module = f"{CARD_URL}?v={sha256(CARD_FILE.read_bytes()).hexdigest()[:16]}"
+    assert modules.urls == {"/local/user.js", module}
+    config = json.loads(json_bytes(await board.async_json(False)))
+    plan, live = config["views"]
+    assert [plan["path"], live["path"]] == ["plan", "live"]
+    card = plan["sections"][0]["cards"][0]
+    assert card["type"] == "custom:hems-managed-plan-card"
+    assert card["charger"] == "none"
+    assert card["entity"] != "sensor.hems_plan"
+    assert hass.states.get(card["entity"]).attributes["mode"] == "shadow"
+    assert set(_tiles(live)) == {
+        "sensor.house",
+        "sensor.solis",
+        "sensor.marstek",
+        "sensor.roof_estimate",
+        "sensor.hems_import_price",
+        "sensor.hems_export_price",
+    }
+    assert len(live["sections"]) == 2
+    assert "history-graph" not in json.dumps(live)
+
+    registry.async_update_entity(card["entity"], new_entity_id="sensor.renamed_plan")
+    registry.async_update_entity(
+        "sensor.hems_import_price", new_entity_id="sensor.renamed_rate"
+    )
+    plan, live = (await board.async_load(False))["views"]
+    assert plan["sections"][0]["cards"][0]["entity"] == "sensor.renamed_plan"
+    assert "sensor.renamed_rate" in _tiles(live)
+
+    hass.config.components.add("history")
+    for entity in ("sensor.east", "sensor.west", "sensor.charging", "sensor.grid"):
+        hass.states.async_set(
+            entity, "0", {"unit_of_measurement": "W"}, timestamp=NOW.timestamp()
+        )
+    await _configure(
+        hass,
+        prices,
+        reconfigure=entry,
+        sources=SOURCES
+        | {
+            "solar_sensor": ["sensor.east", "sensor.west"],
+            "forecast_source": "none",
+            "ev_power": "sensor.charging",
+            "dashboard": {"grid_power_sensor": "sensor.grid"},
+        },
+    )
+    assert list(dashboards) == [DASHBOARD_PATH]
+    assert modules.urls == {"/local/user.js", module}
+    routes = [r.canonical for r in hass.http.app.router.resources()]
+    assert routes == [CARD_URL]
+    plan, live = (await dashboards[DASHBOARD_PATH].async_load(True))["views"]
+    assert plan["sections"][0]["cards"][0]["entity"] == "sensor.renamed_plan"
+    assert plan["sections"][0]["cards"][0]["charger"] == "observe"
+    assert set(_tiles(live)) == {
+        "sensor.house",
+        "sensor.grid",
+        "sensor.east",
+        "sensor.west",
+        "sensor.marstek",
+        "sensor.renamed_rate",
+        "sensor.hems_export_price",
+        "sensor.charging",
+    }
+    assert "observe only" in live["sections"][2]["cards"][0]["heading"]
+    charts = [section["cards"][-1] for section in live["sections"]]
+    assert all(
+        c["type"] == "history-graph" and c["hours_to_show"] == 24 for c in charts
+    )
+    assert [[v["entity"] for v in c["entities"]] for c in charts] == [
+        ["sensor.house", "sensor.grid"],
+        ["sensor.east", "sensor.west"],
+        ["sensor.charging"],
+    ]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert not dashboards and not frontend.async_panel_exists(hass, DASHBOARD_PATH)
+    assert modules.urls == {"/local/user.js"}
+
+
+@pytest.mark.asyncio
+async def test_existing_dashboard_and_read_only_charger(hass):
+    """A user-created dashboard and writable input helpers must stay untouched."""
+    dashboards, _ = _frontend(hass)
+    owned = LovelaceStorage(
+        hass, {"id": "existing", "title": "HEMS", "url_path": DASHBOARD_PATH}
+    )
+    dashboards[DASHBOARD_PATH] = owned
+    frontend.async_register_built_in_panel(
+        hass, "other", frontend_url_path=f"{DASHBOARD_PATH}-2"
+    )
+    hass.states.async_set("input_boolean.request", "on")
+    hass.states.async_set("input_number.needed", "1", {"unit_of_measurement": "kWh"})
+    hass.states.async_set("sensor.car", "0", {"unit_of_measurement": "W"})
+    entry = await _configure(
+        hass,
+        {"import_sensor": "sensor.rates", "export_mode": "paired"},
+        sources=SOURCES
+        | {
+            "ev_power": "sensor.car",
+            "ev_mode": "input_boolean.request",
+            "ev_remaining": "input_number.needed",
+        },
+        charger={"ev_active_states": ["on"]},
+    )
+    board = dashboards[f"{DASHBOARD_PATH}-3"]
+    assert board.config["title"] == "HEMS (managed)"
+    plan, live = (await board.async_load(False))["views"]
+    assert plan["sections"][0]["cards"][0]["charger"] == "schedule"
+    assert live["sections"][2]["cards"][0]["heading"] == "EV charger"
+    for helper in ("input_boolean.request", "input_number.needed"):
+        tile = _tiles(live)[helper]
+        assert tile["tap_action"] == tile["icon_tap_action"] == {"action": "none"}
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert dashboards == {DASHBOARD_PATH: owned}
+    assert frontend.async_panel_exists(hass, f"{DASHBOARD_PATH}-2")
+
+
+@pytest.mark.asyncio
+async def test_dashboard_error_leaves_sensors_available(hass, caplog):
+    """An incompatible UI must not disable sensor updates or leave a stale card."""
+    dashboards, _ = _frontend(hass)
+    with patch.object(
+        frontend, "async_register_built_in_panel", side_effect=ValueError("collision")
+    ):
+        entry = await _configure(
+            hass, {"import_sensor": "sensor.rates", "export_mode": "paired"}
+        )
+    assert "Could not register the HEMS dashboard" in caplog.text
+    assert not dashboards
+    assert hass.data[frontend.DATA_EXTRA_MODULE_URL].urls == {"/local/user.js"}
+    assert _rate(hass, "import") == 0.3
+    assert await hass.config_entries.async_unload(entry.entry_id)

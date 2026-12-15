@@ -6,18 +6,18 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "custom_components/hems"
+DIST = ROOT / "dist"
 
 
 def main() -> None:
     version = json.loads((COMPONENT / "manifest.json").read_text())["version"]
-    target = ROOT / "dist" / f"HEMS-{version}.zip"
+    target = DIST / f"HEMS-{version}.zip"
     target.parent.mkdir(exist_ok=True)
     files = {
         file.relative_to(ROOT).as_posix(): file
         for file in COMPONENT.rglob("*")
-        if file.suffix in {".json", ".py"}
+        if file.suffix in {".js", ".json", ".py"}
     }
-    files["www/hems-plan-card.js"] = ROOT / "dashboard/hems-plan-card.js"
     with ZipFile(target, "w") as archive:
         for name, file in sorted(files.items()):
             info = ZipInfo(name)
