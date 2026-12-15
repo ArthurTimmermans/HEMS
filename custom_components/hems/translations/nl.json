@@ -24,6 +24,26 @@
           "ev_mode": "Kies voor laadplanning een binaire sensor, sensor of keuzelijst die een laadverzoek aangeeft. Kies ook het laadvermogen en één van de twee energiemetingen hieronder.",
           "ev_energy": "Kies een teller in Wh of kWh die bij elke nieuwe aansluiting van de auto op nul begint.",
           "ev_remaining": "Je kunt ook de resterende laadbehoefte in Wh of kWh kiezen. Die vervangt het laaddoel per sessie."
+        },
+        "sections": {
+          "dashboard": {
+            "name": "Extra dashboardmetingen (optioneel)",
+            "description": "Deze sensoren zie je op het tabblad Live. Ze hebben geen invloed op de planning.",
+            "data": {
+              "grid_power_sensor": "Nettovermogen op de netaansluiting",
+              "battery_charge_sensor": "Laadvermogen thuisbatterij",
+              "battery_discharge_sensor": "Ontlaadvermogen thuisbatterij",
+              "stored_energy_sensor": "Opgeslagen energie in de thuisbatterij",
+              "solar_tomorrow_sensor": "Verwachte zonnestroom voor morgen"
+            },
+            "data_description": {
+              "grid_power_sensor": "Kies een meter voor afname en teruglevering in W of kW. Het dashboard behoudt het oorspronkelijke teken.",
+              "battery_charge_sensor": "Kies het gemeten laadvermogen in W of kW. De laadlimiet stel je apart in bij de grenzen voor de planning.",
+              "battery_discharge_sensor": "Kies het gemeten ontlaadvermogen in W of kW.",
+              "stored_energy_sensor": "Heb je voor het laadniveau een percentage gekozen? Dan kun je ook de resterende energie in Wh of kWh tonen.",
+              "solar_tomorrow_sensor": "Kies het dagtotaal voor morgen in Wh of kWh. De planner gebruikt de afzonderlijke verwachting per uur."
+            }
+          }
         }
       },
       "forecast": {

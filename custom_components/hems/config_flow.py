@@ -8,6 +8,7 @@ from homeassistant.config_entries import (
     ConfigFlow,
     ConfigFlowResult,
 )
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import (
     BooleanSelector,
@@ -38,6 +39,13 @@ from .prices import PRICE_INPUTS, entity_prices, read_series
 
 SENSOR = EntitySelector({"filter": {"domain": "sensor"}})
 NUMERIC = EntitySelector({"filter": {"domain": ["sensor", "number", "input_number"]}})
+DASHBOARD_SENSORS = {
+    "grid_power_sensor": (POWER, "invalid_power"),
+    "battery_charge_sensor": (POWER, "invalid_power"),
+    "battery_discharge_sensor": (POWER, "invalid_power"),
+    "stored_energy_sensor": (ENERGY, "invalid_energy"),
+    "solar_tomorrow_sensor": (ENERGY, "invalid_energy"),
+}
 SOURCES = vol.Schema(
     {
         vol.Required("load_sensor"): SENSOR,
@@ -69,6 +77,10 @@ SOURCES = vol.Schema(
         ),
         vol.Optional("ev_energy"): SENSOR,
         vol.Optional("ev_remaining"): NUMERIC,
+        vol.Optional("dashboard", default={}): section(
+            vol.Schema({vol.Optional(key): SENSOR for key in DASHBOARD_SENSORS}),
+            {"collapsed": True},
+        ),
     }
 )
 FORECAST = {
@@ -97,6 +109,7 @@ MEASUREMENTS = {
     "ev_power": (POWER, "invalid_power"),
     "ev_energy": (ENERGY, "invalid_energy"),
     "ev_remaining": (ENERGY, "invalid_energy"),
+    **DASHBOARD_SENSORS,
     **{key: (POWER, "invalid_power") for key in LIMITS},
 }
 
@@ -196,6 +209,10 @@ class HemsConfigFlow(ConfigFlow, domain=DOMAIN):
         existing = {}
         if self.source == SOURCE_RECONFIGURE:
             existing = dict(self._get_reconfigure_entry().data)
+            if step == "user":
+                existing["dashboard"] = {
+                    key: existing[key] for key in DASHBOARD_SENSORS if key in existing
+                }
             if step == "charger" and self.settings["ev_mode"] != existing.get(
                 "ev_mode"
             ):
@@ -234,12 +251,11 @@ class HemsConfigFlow(ConfigFlow, domain=DOMAIN):
                 if not available(state):
                     continue
                 try:
-                    value = reading(
-                        state,
-                        key,
-                        units,
-                        inverted=key == "solar_sensor" and data["solar_inverted"],
-                    )
+                    inverted = key == "solar_sensor" and data["solar_inverted"]
+                    if key in DASHBOARD_SENSORS and units is POWER:
+                        # Validate the magnitude. Live displays the original sign.
+                        inverted = float(state.state) < 0
+                    value = reading(state, key, units, inverted=inverted)
                     if (
                         key == "soc_sensor"
                         and state.attributes["unit_of_measurement"] == "%"
@@ -247,7 +263,7 @@ class HemsConfigFlow(ConfigFlow, domain=DOMAIN):
                     ):
                         errors[key] = error
                 except ValueError:
-                    errors[key] = error
+                    errors["dashboard" if key in DASHBOARD_SENSORS else key] = error
         if len(set(ids)) != len(ids):
             return {"base": "duplicate_sensor"}
         if self._has_own_sensor(ids):
@@ -264,9 +280,11 @@ class HemsConfigFlow(ConfigFlow, domain=DOMAIN):
             or "ev_mode" not in user_input
         ):
             return self._form("user", SOURCES, {"base": "missing_ev"}, user_input)
-        if errors := self._measurement_errors(user_input):
+        measurements = dict(user_input)
+        measurements.update(measurements.pop("dashboard", {}))
+        if errors := self._measurement_errors(measurements):
             return self._form("user", SOURCES, errors, user_input)
-        self.settings = dict(user_input)
+        self.settings = measurements
         if self.settings["forecast_source"] == "none":
             return await self.async_step_equipment()
         return await self.async_step_forecast()

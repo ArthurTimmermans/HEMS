@@ -24,6 +24,26 @@
           "ev_mode": "For scheduling, choose a binary sensor, sensor or select entity that indicates a request to charge. Also select charging power and one energy input below.",
           "ev_energy": "Choose a Wh or kWh counter that resets each time you plug in.",
           "ev_remaining": "Alternatively, choose the remaining Wh or kWh. This replaces the session target."
+        },
+        "sections": {
+          "dashboard": {
+            "name": "Extra dashboard readings (optional)",
+            "description": "These sensors appear on the Live tab. They do not affect the plan.",
+            "data": {
+              "grid_power_sensor": "Net grid power",
+              "battery_charge_sensor": "Battery charging power",
+              "battery_discharge_sensor": "Battery discharging power",
+              "stored_energy_sensor": "Stored battery energy",
+              "solar_tomorrow_sensor": "Solar production forecast for tomorrow"
+            },
+            "data_description": {
+              "grid_power_sensor": "Choose a meter that shows import and export in W or kW. The dashboard keeps the original sign.",
+              "battery_charge_sensor": "Choose measured charging power in W or kW. Set charge limits separately under planning limits.",
+              "battery_discharge_sensor": "Choose measured discharging power in W or kW.",
+              "stored_energy_sensor": "If you selected a percentage for battery charge, you can also show the remaining Wh or kWh.",
+              "solar_tomorrow_sensor": "Choose tomorrow’s total in Wh or kWh. The planner uses the separate hourly forecast."
+            }
+          }
         }
       },
       "forecast": {

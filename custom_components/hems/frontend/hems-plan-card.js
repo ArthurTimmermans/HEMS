@@ -1,4 +1,4 @@
-/** Read-only Home Assistant plan card. Register as a JavaScript module. */
+/** Read-only plan card served by the HEMS integration. */
 const timeZone = "Europe/Amsterdam";
 const local = (options) => new Intl.DateTimeFormat("en-GB", { timeZone, ...options }).format;
 const day = local({ day: "numeric", month: "short" });
@@ -365,6 +365,9 @@ class HemsPlanCard extends HTMLElement {
   setConfig(config) {
     if (!config.entity) throw new Error("Specify the plan entity, e.g. sensor.hems_plan");
     this.entity = config.entity;
+    this.charger = config.charger;
+    this.$("#car").hidden = this.charger === "none";
+    this.$("#car b").hidden = this.charger === "observe";
     this.state = null;
     this.index = 0;
     if (this.states) this.render();
@@ -530,7 +533,11 @@ class HemsPlanCard extends HTMLElement {
       target = Math.round(s.soc_pct);
     const activity = charging ? "Charge" : discharge ? "Discharge" : "Idle";
     device("battery", `${activity} · ${level === target ? level : level + "→" + target}%`, s.battery_kw);
-    device("car", s.ev_kw > 0.005 ? "Charge" : "Idle", s.ev_kw);
+    if (this.charger === "observe") {
+      this.text("car p", "Observe only");
+    } else {
+      device("car", s.ev_kw > 0.005 ? "Charge" : "Idle", s.ev_kw);
+    }
     device("grid", s.grid_kw > 0.005 ? "Import" : s.grid_kw < -0.005 ? "Export" : "Balanced", s.grid_kw);
     plot.setAttribute("aria-valuemax", String(this.steps.length));
     plot.setAttribute("aria-valuenow", String(i + 1));
@@ -541,4 +548,11 @@ class HemsPlanCard extends HTMLElement {
   }
 }
 
-if (!customElements.get("hems-plan-card")) customElements.define("hems-plan-card", HemsPlanCard);
+// A manually installed 0.3 card may already own the original element name.
+// Always give the integration's dashboard its own copy of this implementation.
+if (!customElements.get("hems-managed-plan-card")) {
+  customElements.define("hems-managed-plan-card", HemsPlanCard);
+}
+if (!customElements.get("hems-plan-card")) {
+  customElements.define("hems-plan-card", class extends HemsPlanCard {});
+}

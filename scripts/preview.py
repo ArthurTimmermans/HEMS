@@ -136,7 +136,7 @@ def example():
 
 
 def main():
-    card = (ROOT / "dashboard/hems-plan-card.js").read_text()
+    card = (ROOT / "custom_components/hems/frontend/hems-plan-card.js").read_text()
     state = json.dumps(example(), ensure_ascii=False).replace("<", "\\u003c")
     html = f"""<!doctype html>
 <html lang="en"><head>
@@ -148,10 +148,10 @@ def main():
   @media (prefers-color-scheme:dark) {{ body {{ background:#10191b }} }}
 </style>
 </head><body>
-<main><hems-plan-card></hems-plan-card></main>
+<main><hems-managed-plan-card></hems-managed-plan-card></main>
 <script type="module">
 {card}
-const preview = document.querySelector("hems-plan-card");
+const preview = document.querySelector("hems-managed-plan-card");
 preview.setConfig({{entity:"sensor.hems_plan"}});
 preview.hass = {{states:{{"sensor.hems_plan":{state}}}, themes:{{darkMode:matchMedia("(prefers-color-scheme: dark)").matches}}}};
 </script></body></html>"""
