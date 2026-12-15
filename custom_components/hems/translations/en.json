@@ -1,0 +1,74 @@
+{
+  "title": "HEMS",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect your household measurements",
+        "description": "HEMS makes read-only recommendations. It never sends commands to your equipment. Choose the sensors that represent the entire installation.",
+        "data": {
+          "load_sensor": "Household consumption including EV",
+          "solar_sensor": "Solar AC output",
+          "soc_sensor": "Battery state of charge (%)",
+          "forecast_entry": "Forecast.Solar installation",
+          "ev_power": "EV charging power",
+          "ev_mode": "Charger mode or charging requested",
+          "ev_energy": "Energy delivered this session",
+          "prices_sensor": "Alternative hourly price sensor"
+        },
+        "data_description": {
+          "load_sensor": "Gross W or kW including the car, excluding battery charging. Avoid net grid power.",
+          "solar_sensor": "Use measured inverter output in W or kW.",
+          "ev_power": "Use this to remove charging from historical demand and block battery discharge during charging.",
+          "ev_mode": "For EV planning, select Zaptec charger mode or a binary demand sensor and fill in all three EV inputs.",
+          "ev_energy": "The current session total in Wh or kWh. This counter must reset for each new session.",
+          "prices_sensor": "Leave blank for Budget Energie. An alternative sensor must provide a prices attribute with hourly start, buy and sell fields."
+        }
+      },
+      "equipment": {
+        "title": "Set planning limits",
+        "description": "Check these example settings against your installation. Power limits are site totals. HEMS proposes hourly averages.",
+        "data": {
+          "capacity_kwh": "Battery capacity",
+          "reserve_pct": "Minimum battery charge",
+          "charge_kw": "Maximum charge power",
+          "discharge_kw": "Maximum discharge power",
+          "efficiency": "Round-trip efficiency (0.90 = 90%)",
+          "wear_per_kwh": "Wear per discharged kWh",
+          "grid_kw": "Maximum grid import or export",
+          "curtail": "Allow solar curtailment in the simulation",
+          "ev_target": "Total energy target per EV session",
+          "ev_max_kw": "Maximum EV charging power",
+          "ready_by": "Next departure (Amsterdam time)"
+        },
+        "data_description": {
+          "ev_target": "Set to zero to skip EV scheduling. Otherwise, delivered session energy counts toward this target."
+        }
+      },
+      "contract": {
+        "title": "Budget Energie dynamic electricity",
+        "description": "Use your personal contract. The model assumes 21% VAT and post-2026 export pricing. Projected costs exclude fixed fees, netting and monthly settlement.",
+        "data": {
+          "fee_net": "Electricity purchase fee excluding VAT",
+          "tax_net": "Energy tax override excluding VAT",
+          "export_meter": "Enable ZonneBonus with a delivery-year export meter",
+          "budget_sensor": "Budget Thuis Dynamic Prices sensor"
+        },
+        "data_description": {
+          "fee_net": "Enter only the purchase surcharge in euros per kWh.",
+          "tax_net": "Required for the Budget sensor to separate the market price from tax. With the public page, leave blank to follow the published tax.",
+          "export_meter": "Only if eligible from 2027. Choose total exports since your contract anniversary in Wh or kWh. Leave blank to exclude the bonus.",
+          "budget_sensor": "Leave blank to fetch Budget’s public prices. For local prices use the Current price sensor with raw_today and raw_tomorrow."
+        }
+      }
+    },
+    "error": {
+      "duplicate_sensor": "Choose a separate sensor for each measurement.",
+      "missing_ev": "For EV scheduling select power, charger mode and session energy. Otherwise keep the target at zero.",
+      "missing_tax": "Enter the energy tax excluding VAT to derive export rates from the Budget sensor."
+    },
+    "abort": {
+      "single_instance_allowed": "HEMS is already configured. Use Reconfigure to change it.",
+      "reconfigure_successful": "HEMS settings updated."
+    }
+  }
+}

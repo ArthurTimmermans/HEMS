@@ -1,0 +1,74 @@
+{
+  "title": "HEMS",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Meetgegevens koppelen",
+        "description": "HEMS geeft alleen advies en stuurt geen apparaten aan. Kies sensoren die de hele installatie meten.",
+        "data": {
+          "load_sensor": "Huishoudverbruik inclusief auto",
+          "solar_sensor": "AC-vermogen zonnepanelen",
+          "soc_sensor": "Laadniveau thuisbatterij (%)",
+          "forecast_entry": "Forecast.Solar-installatie",
+          "ev_power": "Laadvermogen auto",
+          "ev_mode": "Opladermodus of laadverzoek",
+          "ev_energy": "Geleverde energie in deze laadsessie",
+          "prices_sensor": "Alternatieve uurprijssensor"
+        },
+        "data_description": {
+          "load_sensor": "Brutoverbruik in W of kW inclusief de auto, zonder het laden van de thuisbatterij. Gebruik hier geen netto P1-vermogen.",
+          "solar_sensor": "Gebruik het gemeten AC-uitgangsvermogen van de omvormer in W of kW.",
+          "ev_power": "HEMS trekt dit af van het historische verbruik en blokkeert ontladen van de thuisbatterij tijdens het laden van de auto.",
+          "ev_mode": "Kies voor laadplanning de Zaptec-opladermodus of een binaire sensor voor het laadverzoek en vul alle drie de autovelden in.",
+          "ev_energy": "Het sessietotaal in Wh of kWh. Deze teller moet bij iedere nieuwe sessie op nul beginnen.",
+          "prices_sensor": "Laat leeg voor Budget Energie. Een andere sensor moet het attribuut prices met de velden start, buy en sell per uur aanbieden."
+        }
+      },
+      "equipment": {
+        "title": "Grenzen voor de planning",
+        "description": "Controleer de voorbeeldwaarden voor je eigen installatie. De vermogensgrenzen gelden voor alle fasen samen. HEMS berekent gemiddelden per uur.",
+        "data": {
+          "capacity_kwh": "Batterijcapaciteit",
+          "reserve_pct": "Minimaal laadniveau",
+          "charge_kw": "Maximaal laadvermogen",
+          "discharge_kw": "Maximaal ontlaadvermogen",
+          "efficiency": "Laad- en ontlaadrendement samen (0,90 = 90%)",
+          "wear_per_kwh": "Slijtagekosten per ontladen kWh",
+          "grid_kw": "Maximale netafname of teruglevering",
+          "curtail": "Beperking van de zonnestroomproductie toestaan in de simulatie",
+          "ev_target": "Laaddoel per sessie voor de auto",
+          "ev_max_kw": "Maximaal laadvermogen auto",
+          "ready_by": "Volgend vertrek (Nederlandse tijd)"
+        },
+        "data_description": {
+          "ev_target": "Kies nul om laadplanning uit te schakelen. De al geladen energie van deze sessie telt mee voor dit doel."
+        }
+      },
+      "contract": {
+        "title": "Budget Energie dynamische stroom",
+        "description": "Gebruik je eigen contract. HEMS rekent met 21% btw en de terugleverregels vanaf 2027. De schatting houdt geen rekening met vaste kosten, saldering of de maandelijkse verrekening.",
+        "data": {
+          "fee_net": "Inkoopvergoeding stroom exclusief btw",
+          "tax_net": "Afwijkende energiebelasting exclusief btw",
+          "export_meter": "ZonneBonus inschakelen met een terugleverteller per leveringsjaar",
+          "budget_sensor": "Sensor van Budget Thuis Dynamic Prices"
+        },
+        "data_description": {
+          "fee_net": "Vul alleen de inkoopopslag in euro per kWh in.",
+          "tax_net": "Verplicht bij de Budget-sensor om de beursprijs te berekenen. Laat bij de openbare tarieven leeg om de gepubliceerde energiebelasting te volgen.",
+          "export_meter": "Alleen bij recht op de bonus vanaf 2027. Kies de totale teruglevering in Wh of kWh vanaf de start van het huidige leveringsjaar. Laat leeg om de bonus buiten beschouwing te laten.",
+          "budget_sensor": "Laat leeg om de openbare tarieven van Budget op te halen. Kies voor lokale prijzen de huidigeprijssensor met raw_today en raw_tomorrow."
+        }
+      }
+    },
+    "error": {
+      "duplicate_sensor": "Kies voor iedere meting een aparte sensor.",
+      "missing_ev": "Kies voor laadplanning het laadvermogen, de opladermodus en het sessietotaal. Laat anders het laaddoel op nul staan.",
+      "missing_tax": "Vul de energiebelasting exclusief btw in om de terugleverprijs uit de Budget-sensor te berekenen."
+    },
+    "abort": {
+      "single_instance_allowed": "HEMS is al ingesteld. Kies Opnieuw configureren om de instellingen te wijzigen.",
+      "reconfigure_successful": "De instellingen van HEMS zijn bijgewerkt."
+    }
+  }
+}

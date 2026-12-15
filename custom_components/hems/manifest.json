@@ -1,0 +1,14 @@
+{
+  "domain": "hems",
+  "name": "HEMS",
+  "after_dependencies": ["forecast_solar", "recorder"],
+  "codeowners": ["@ArthurTimmermans"],
+  "config_flow": true,
+  "documentation": "https://github.com/ArthurTimmermans/HEMS",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/ArthurTimmermans/HEMS/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}
