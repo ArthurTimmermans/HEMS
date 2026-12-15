@@ -12,9 +12,9 @@ With Python 3.13 or 3.14 and timezone data installed, run `python -m scripts.pre
 
 ## Install
 
-Tested with Home Assistant Core 2026.12.2. The repository uses the [HACS integration layout](https://www.hacs.xyz/docs/publish/integration/). If the repository is private, use a checkout or installation archive accessible to you.
+Tested with Home Assistant Core 2026.12.2. The repository uses the [HACS integration layout](https://www.hacs.xyz/docs/publish/integration/). The **Verify HEMS** workflow provides an installation ZIP and a standalone HTML preview in the successful run’s **Artifacts** section. To build the ZIP locally, run `python -m scripts.package`. It includes the integration and optional dashboard card with paths relative to the Home Assistant configuration directory.
 
-1. Copy the complete `custom_components/hems` directory under the Home Assistant configuration directory, keeping the path `custom_components/hems/manifest.json`. Restart Home Assistant after copying the files.
+1. Extract the installation ZIP into the Home Assistant configuration directory, or copy the complete `custom_components/hems` directory under the Home Assistant configuration directory, keeping the path `custom_components/hems/manifest.json`. Restart Home Assistant after copying the files.
 2. Configure [Forecast.Solar](https://www.home-assistant.io/integrations/forecast_solar/) for your installation. Enable Recorder statistics on household and charger power for demand forecasting.
 3. Go to **Settings → Devices & services → Add integration → HEMS**. The setup forms support Dutch and English. Choose **Reconfigure** on the HEMS entry to adjust settings later.
 4. Check the Plan sensor, its warnings, import and export prices against your contract, and forecast values against the device sensors. The optional card below displays the same data.
@@ -54,7 +54,7 @@ For another supplier, choose **Alternative hourly price sensor** on the first sc
 
 ### Optional dashboard card
 
-Copy [hems-plan-card.js](dashboard/hems-plan-card.js) to `www/hems-plan-card.js` in the Home Assistant configuration directory before restarting. Under **Settings → Dashboards → Resources**, register `/local/hems-plan-card.js?v=0.1.0` as a JavaScript module. Enable advanced mode in your profile if Resources is hidden. In a dashboard, add a **Manual** card with the following configuration. Change the entity ID if Home Assistant assigned a different one. A wide section or panel view gives the chart more room.
+If installing from a checkout, copy [hems-plan-card.js](dashboard/hems-plan-card.js) to `www/hems-plan-card.js` in the Home Assistant configuration directory before restarting. Under **Settings → Dashboards → Resources**, register `/local/hems-plan-card.js?v=0.1.0` as a JavaScript module. Enable advanced mode in your profile if Resources is hidden. In a dashboard, add a **Manual** card with the following configuration. Change the entity ID if Home Assistant assigned a different one. A wide section or panel view gives the chart more room.
 
 ```yaml
 type: custom:hems-plan-card

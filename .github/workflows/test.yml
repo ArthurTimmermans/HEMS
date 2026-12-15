@@ -13,8 +13,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
           cache: pip
@@ -25,3 +27,14 @@ jobs:
       - run: python -m pytest -q
       - run: node --check dashboard/hems-plan-card.js
       - run: python -m scripts.preview
+      - run: python -m scripts.package
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/HEMS-*.zip
+          archive: false
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/hems-preview.html
+          archive: false
+          if-no-files-found: error
