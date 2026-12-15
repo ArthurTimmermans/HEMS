@@ -1,0 +1,153 @@
+{
+  "title": "HEMS",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect your household measurements",
+        "description": "HEMS recommends a schedule without controlling your equipment. Leave the EV fields blank if you do not have a charger.",
+        "data": {
+          "load_sensor": "Household consumption including EV",
+          "solar_sensor": "Solar AC output",
+          "solar_inverted": "All solar sensors report generation as negative",
+          "soc_sensor": "Battery charge or remaining energy",
+          "forecast_source": "Solar forecast source",
+          "ev_power": "EV charging power",
+          "ev_mode": "EV charging request",
+          "ev_energy": "Energy delivered this session",
+          "ev_remaining": "Energy still needed"
+        },
+        "data_description": {
+          "load_sensor": "Use gross consumption in W or kW, including the car and excluding battery charging. Avoid net grid power.",
+          "solar_sensor": "HEMS adds the measured outputs in W or kW. Choose either a total or individual sensors to avoid counting the same power twice.",
+          "soc_sensor": "Use a percentage or remaining energy in Wh or kWh. HEMS converts energy to a percentage using the battery capacity you enter.",
+          "ev_power": "Use W or kW. This reading alone lets HEMS account for charging without scheduling it.",
+          "ev_mode": "For scheduling, choose a binary sensor, sensor or select entity that indicates a request to charge. Also select charging power and one energy input below.",
+          "ev_energy": "Choose a Wh or kWh counter that resets each time you plug in.",
+          "ev_remaining": "Alternatively, choose the remaining Wh or kWh. This replaces the session target."
+        }
+      },
+      "forecast": {
+        "title": "Connect your solar forecast",
+        "description": "HEMS needs a series of production estimates with timestamps. A daily total alone cannot show when solar power will be available.",
+        "data": {
+          "forecast_entry": "Forecast.Solar installation",
+          "forecast_sensor": "Forecast for today or multiple days",
+          "forecast_tomorrow": "Separate forecast for tomorrow",
+          "forecast_attribute": "Forecast attribute",
+          "forecast_unit": "Unit for custom forecast data"
+        },
+        "data_description": {
+          "forecast_tomorrow": "Leave blank if the first sensor also includes tomorrow.",
+          "forecast_attribute": "Leave blank to detect wh_period, watts, detailedHourly, detailedForecast or forecast automatically.",
+          "forecast_unit": "Only for custom lists or timestamped values. Choose W or kW for power, Wh or kWh for energy per interval."
+        }
+      },
+      "equipment": {
+        "title": "Set planning limits",
+        "description": "Check these example settings against your installation. Power limits are site totals. HEMS proposes hourly averages.",
+        "data": {
+          "capacity_kwh": "Battery capacity",
+          "reserve_pct": "Minimum battery charge",
+          "charge_kw": "Maximum charge power",
+          "discharge_kw": "Maximum discharge power",
+          "charge_limit_sensor": "Current battery charge limit",
+          "discharge_limit_sensor": "Current battery discharge limit",
+          "efficiency": "Round-trip efficiency (0.90 = 90%)",
+          "wear_per_kwh": "Wear per discharged kWh",
+          "grid_kw": "Maximum grid import or export",
+          "curtail": "Allow solar curtailment in the simulation"
+        },
+        "data_description": {
+          "charge_limit_sensor": "Optional limit in W or kW. It can only lower the maximum. If the selected sensor is unavailable, HEMS schedules no charging.",
+          "discharge_limit_sensor": "Optional limit in W or kW. It can only lower the maximum. If the selected sensor is unavailable, HEMS schedules no discharging."
+        }
+      },
+      "charger": {
+        "title": "Plan EV charging",
+        "data": {
+          "ev_active_states": "States that request charging",
+          "ev_target": "Total energy target per EV session",
+          "ev_max_kw": "Maximum EV charging power",
+          "ready_by": "Next departure (Amsterdam time)"
+        },
+        "data_description": {
+          "ev_active_states": "Choose or enter the raw states exactly as shown in Developer Tools, including the charging state. Case matters. HEMS treats other known states as idle.",
+          "ev_target": "HEMS subtracts the energy already delivered this session. Zero disables scheduling."
+        }
+      },
+      "prices": {
+        "title": "Choose your electricity prices",
+        "description": "For Budget Thuis Dynamic Prices, select Current price. It already includes hourly prices for today and tomorrow once published. Leave the separate forecast blank.",
+        "data": {
+          "import_sensor": "Electricity import price",
+          "import_forecast": "Separate import price forecast",
+          "export_mode": "How to determine the export price"
+        },
+        "data_description": {
+          "import_sensor": "Choose the price you pay per kWh, including your contract’s purchase fee, energy tax and VAT.",
+          "import_forecast": "Optional. Use a second sensor with timestamped import prices to add future hours, including tomorrow."
+        }
+      },
+      "export": {
+        "title": "Set your export price",
+        "description": "Check the rates and fees against your electricity contract. HEMS estimates the value of feeding electricity back into the grid.",
+        "data": {
+          "export_sensor": "Net electricity export price",
+          "export_forecast": "Separate export price forecast",
+          "fixed_export": "Fixed export price",
+          "tax_net": "Energy tax excluding VAT",
+          "export_meter": "Delivery-year export meter for ZonneBonus",
+          "market_sensor": "Electricity spot price",
+          "market_includes_vat": "Spot price includes 21% VAT",
+          "purchase_fee_net": "Purchase fee excluding VAT",
+          "sale_fee_gross": "Sale fee including VAT"
+        },
+        "data_description": {
+          "export_sensor": "Choose the amount you receive per kWh after any export fees.",
+          "export_forecast": "Optional. Use a second sensor with timestamped net export prices to add future hours, including tomorrow.",
+          "fixed_export": "HEMS applies this net amount per kWh to every hour.",
+          "tax_net": "HEMS removes VAT and this tax from the Budget sensor’s site_price to estimate the market price.",
+          "export_meter": "If eligible from 2027, select total exports in Wh or kWh since the start of this delivery year. Leave blank to exclude ZonneBonus.",
+          "market_sensor": "Choose the spot price before energy tax and supplier fees.",
+          "market_includes_vat": "Check the spot price sensor’s VAT setting.",
+          "purchase_fee_net": "Use the purchase fee per kWh from your FlexPrijsStroom contract.",
+          "sale_fee_gross": "Use the sale fee per kWh from your FlexPrijsStroom contract."
+        }
+      }
+    },
+    "error": {
+      "duplicate_sensor": "Choose a separate sensor for each measurement.",
+      "missing_ev": "For EV scheduling, select charging power and a charging request. Choose either energy delivered or energy remaining.",
+      "invalid_prices": "Check the price values, units and timestamps. Import and export rates must both cover the current hour.",
+      "own_sensor": "HEMS cannot use its own sensors as inputs. Choose an independent measurement.",
+      "invalid_power": "Choose a sensor that reports power in W or kW.",
+      "invalid_capacity": "Stored energy exceeds the capacity entered. Check the battery capacity and the selected sensor.",
+      "invalid_soc": "Choose battery charge in percent or remaining energy in Wh or kWh.",
+      "invalid_energy": "Choose a sensor that reports energy in Wh or kWh.",
+      "invalid_forecast": "Choose a forecast with usable values and timestamps. A daily total alone is insufficient.",
+      "invalid_ev_states": "Choose at least one valid state. Leave out unknown and unavailable."
+    },
+    "abort": {
+      "single_instance_allowed": "HEMS is already configured. Use Reconfigure to change it.",
+      "reconfigure_successful": "HEMS settings updated."
+    }
+  },
+  "selector": {
+    "forecast_source": {
+      "options": {
+        "entity": "Home Assistant forecast sensor",
+        "forecast_solar": "Forecast.Solar",
+        "none": "Live readings only, assume zero future solar output"
+      }
+    },
+    "export_mode": {
+      "options": {
+        "sensor": "Net export price from a separate sensor",
+        "paired": "Import and export prices in the same sensor (buy/sell)",
+        "fixed": "Fixed export price (€/kWh)",
+        "budget": "Budget Thuis estimate from site_price",
+        "flex": "FlexPrijsStroom for Dutch households from 2027 (spot price)"
+      }
+    }
+  }
+}

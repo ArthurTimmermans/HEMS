@@ -1,0 +1,153 @@
+{
+  "title": "HEMS",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Meetgegevens koppelen",
+        "description": "HEMS geeft alleen advies en stuurt geen apparaten aan. Heb je geen laadpaal? Laat dan de velden voor de auto leeg.",
+        "data": {
+          "load_sensor": "Huishoudverbruik inclusief auto",
+          "solar_sensor": "AC-vermogen zonnepanelen",
+          "solar_inverted": "Alle zonnesensoren geven de opwek als negatief vermogen door",
+          "soc_sensor": "Laadniveau of resterende energie van de thuisbatterij",
+          "forecast_source": "Bron voor de verwachte zonnestroom",
+          "ev_power": "Laadvermogen auto",
+          "ev_mode": "Laadverzoek auto",
+          "ev_energy": "Geleverde energie in deze laadsessie",
+          "ev_remaining": "Nog benodigde energie"
+        },
+        "data_description": {
+          "load_sensor": "Gebruik het brutoverbruik in W of kW, inclusief de auto en zonder het laden van de thuisbatterij. Vermijd het nettovermogen op de netaansluiting.",
+          "solar_sensor": "HEMS telt de gemeten vermogens in W of kW op. Kies het totaal óf de afzonderlijke sensoren om dubbeltelling te voorkomen.",
+          "soc_sensor": "Kies een percentage of de resterende energie in Wh of kWh. HEMS berekent het percentage met de batterijcapaciteit die je invult.",
+          "ev_power": "Kies W of kW. Met alleen deze meting houdt HEMS rekening met het laden van de auto zonder dit te plannen.",
+          "ev_mode": "Kies voor laadplanning een binaire sensor, sensor of keuzelijst die een laadverzoek aangeeft. Kies ook het laadvermogen en één van de twee energiemetingen hieronder.",
+          "ev_energy": "Kies een teller in Wh of kWh die bij elke nieuwe aansluiting van de auto op nul begint.",
+          "ev_remaining": "Je kunt ook de resterende laadbehoefte in Wh of kWh kiezen. Die vervangt het laaddoel per sessie."
+        }
+      },
+      "forecast": {
+        "title": "Verwachte zonnestroom koppelen",
+        "description": "HEMS heeft een reeks verwachte opbrengsten met tijdstippen nodig. Uit alleen een dagtotaal blijkt niet wanneer er zonnestroom beschikbaar is.",
+        "data": {
+          "forecast_entry": "Forecast.Solar-installatie",
+          "forecast_sensor": "Verwachting voor vandaag of meerdere dagen",
+          "forecast_tomorrow": "Aparte verwachting voor morgen",
+          "forecast_attribute": "Attribuut met de verwachting",
+          "forecast_unit": "Eenheid voor eigen prognosegegevens"
+        },
+        "data_description": {
+          "forecast_tomorrow": "Laat leeg als de eerste sensor ook de verwachting voor morgen bevat.",
+          "forecast_attribute": "Laat leeg om wh_period, watts, detailedHourly, detailedForecast of forecast automatisch te herkennen.",
+          "forecast_unit": "Alleen voor eigen lijsten of waarden per tijdstip. Kies W of kW voor vermogen, Wh of kWh voor energie per periode."
+        }
+      },
+      "equipment": {
+        "title": "Grenzen voor de planning",
+        "description": "Controleer de voorbeeldwaarden voor je eigen installatie. De vermogensgrenzen gelden voor alle fasen samen. HEMS berekent gemiddelden per uur.",
+        "data": {
+          "capacity_kwh": "Batterijcapaciteit",
+          "reserve_pct": "Minimaal laadniveau",
+          "charge_kw": "Maximaal laadvermogen",
+          "discharge_kw": "Maximaal ontlaadvermogen",
+          "charge_limit_sensor": "Actuele laadlimiet thuisbatterij",
+          "discharge_limit_sensor": "Actuele ontlaadlimiet thuisbatterij",
+          "efficiency": "Laad- en ontlaadrendement samen (0,90 = 90%)",
+          "wear_per_kwh": "Slijtagekosten per ontladen kWh",
+          "grid_kw": "Maximale netafname of teruglevering",
+          "curtail": "Beperking van de zonnestroomproductie toestaan in de simulatie"
+        },
+        "data_description": {
+          "charge_limit_sensor": "Optionele limiet in W of kW die het maximum alleen kan verlagen. Als de gekozen sensor niet beschikbaar is, plant HEMS geen laadmomenten.",
+          "discharge_limit_sensor": "Optionele limiet in W of kW die het maximum alleen kan verlagen. Als de gekozen sensor niet beschikbaar is, plant HEMS geen ontlaadmomenten."
+        }
+      },
+      "charger": {
+        "title": "Laadplanning voor de auto",
+        "data": {
+          "ev_active_states": "Statussen die een laadverzoek aangeven",
+          "ev_target": "Laaddoel per sessie voor de auto",
+          "ev_max_kw": "Maximaal laadvermogen auto",
+          "ready_by": "Volgend vertrek (Nederlandse tijd)"
+        },
+        "data_description": {
+          "ev_active_states": "Neem de statussen exact over uit Ontwikkelaarstools, ook de status tijdens het laden. Let op hoofdletters. Bij andere bekende statussen plant HEMS geen laadsessie.",
+          "ev_target": "HEMS trekt de al geladen energie van deze sessie van het doel af. Kies nul om de laadplanning uit te schakelen."
+        }
+      },
+      "prices": {
+        "title": "Stroomprijzen kiezen",
+        "description": "Gebruik je Budget Thuis Dynamic Prices? Kies dan Current price. Deze sensor bevat de uurprijzen van vandaag en, zodra ze bekend zijn, ook die van morgen. Laat de aparte prijsverwachting leeg.",
+        "data": {
+          "import_sensor": "Afnameprijs stroom",
+          "import_forecast": "Aparte prijsverwachting voor afname",
+          "export_mode": "Hoe bepaal je de terugleverprijs?"
+        },
+        "data_description": {
+          "import_sensor": "Kies de prijs die je per kWh betaalt, inclusief de inkoopvergoeding uit je contract, energiebelasting en btw.",
+          "import_forecast": "Optioneel. Kies een tweede sensor met afnameprijzen per tijdstip om toekomstige uren aan te vullen, bijvoorbeeld voor morgen."
+        }
+      },
+      "export": {
+        "title": "Terugleverprijs instellen",
+        "description": "Controleer de tarieven en vergoedingen in je stroomcontract. HEMS schat hiermee de opbrengst van de stroom die je teruglevert.",
+        "data": {
+          "export_sensor": "Netto terugleverprijs stroom",
+          "export_forecast": "Aparte prijsverwachting voor teruglevering",
+          "fixed_export": "Vaste terugleverprijs",
+          "tax_net": "Energiebelasting exclusief btw",
+          "export_meter": "Terugleverteller per leveringsjaar voor ZonneBonus",
+          "market_sensor": "Beursprijs stroom",
+          "market_includes_vat": "Beursprijs is inclusief 21% btw",
+          "purchase_fee_net": "Inkoopvergoeding exclusief btw",
+          "sale_fee_gross": "Verkoopvergoeding inclusief btw"
+        },
+        "data_description": {
+          "export_sensor": "Kies het bedrag dat je per kWh ontvangt na aftrek van eventuele terugleverkosten.",
+          "export_forecast": "Optioneel. Kies een tweede sensor met netto terugleverprijzen per tijdstip om toekomstige uren aan te vullen, bijvoorbeeld voor morgen.",
+          "fixed_export": "HEMS gebruikt dit nettobedrag per kWh voor elk uur.",
+          "tax_net": "HEMS haalt de btw en deze belasting uit site_price van de Budget-sensor om de beursprijs te schatten.",
+          "export_meter": "Heb je vanaf 2027 recht op ZonneBonus? Kies de totale teruglevering in Wh of kWh sinds het begin van dit leveringsjaar. Laat leeg om de bonus buiten beschouwing te laten.",
+          "market_sensor": "Kies de beursprijs zonder energiebelasting of opslagen van de leverancier.",
+          "market_includes_vat": "Controleer de btw-instelling van de beursprijssensor.",
+          "purchase_fee_net": "Neem de inkoopvergoeding per kWh over uit je FlexPrijsStroom-contract.",
+          "sale_fee_gross": "Neem de verkoopvergoeding per kWh over uit je FlexPrijsStroom-contract."
+        }
+      }
+    },
+    "error": {
+      "duplicate_sensor": "Kies voor iedere meting een aparte sensor.",
+      "missing_ev": "Kies voor laadplanning het laadvermogen, het laadverzoek en precies één energiemeting. Kies de geleverde óf de nog benodigde energie.",
+      "invalid_prices": "Controleer de prijzen, eenheden en tijdstippen. Voor het huidige uur moeten zowel de afnameprijs als de terugleverprijs beschikbaar zijn.",
+      "own_sensor": "HEMS kan de eigen sensoren niet als invoer gebruiken. Kies een onafhankelijke meting.",
+      "invalid_power": "Kies een sensor die het vermogen in W of kW doorgeeft.",
+      "invalid_capacity": "De opgeslagen energie is groter dan de opgegeven capaciteit. Controleer de batterijcapaciteit en de gekozen sensor.",
+      "invalid_soc": "Kies het laadniveau in procenten of de resterende energie in Wh of kWh.",
+      "invalid_energy": "Kies een sensor die de energie in Wh of kWh doorgeeft.",
+      "invalid_forecast": "Kies een verwachting met bruikbare waarden en tijdstippen. Alleen een dagtotaal is onvoldoende.",
+      "invalid_ev_states": "Kies minstens één geldige status. Laat unknown en unavailable weg."
+    },
+    "abort": {
+      "single_instance_allowed": "HEMS is al ingesteld. Kies Opnieuw configureren om de instellingen te wijzigen.",
+      "reconfigure_successful": "De instellingen van HEMS zijn bijgewerkt."
+    }
+  },
+  "selector": {
+    "forecast_source": {
+      "options": {
+        "entity": "Sensor met de verwachte zonnestroom in Home Assistant",
+        "forecast_solar": "Forecast.Solar",
+        "none": "Alleen actuele metingen, geen toekomstige opwek meegerekend"
+      }
+    },
+    "export_mode": {
+      "options": {
+        "sensor": "Netto terugleverprijs uit een aparte sensor",
+        "paired": "Afname en teruglevering in dezelfde sensor (buy/sell)",
+        "fixed": "Vaste terugleverprijs (€/kWh)",
+        "budget": "Budget Thuis op basis van site_price",
+        "flex": "FlexPrijsStroom voor Nederlandse huishoudens vanaf 2027 (beursprijs)"
+      }
+    }
+  }
+}
