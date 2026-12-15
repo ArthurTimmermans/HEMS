@@ -13,8 +13,26 @@ DOMAIN = "hems"
 PLATFORMS = ["sensor"]
 
 
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Preserve existing entity mappings. A former web source needs user selection."""
+    if entry.version == 1 and entry.minor_version == 1:
+        data = dict(entry.data)
+        if old := data.pop("prices_sensor", None):
+            data.update(import_sensor=old, export_mode="paired")
+        elif old := data.pop("budget_sensor", None):
+            data.update(import_sensor=old, export_mode="budget")
+        data.pop("fee_net", None)
+        hass.config_entries.async_update_entry(entry, data=data, minor_version=2)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Start the planner. Keep the pure planning modules usable outside HA."""
+    if "import_sensor" not in entry.data:
+        from homeassistant.exceptions import ConfigEntryError
+
+        raise ConfigEntryError(
+            "Direct web pricing has been removed. Reconfigure HEMS to select price entities."
+        )
     module = await hass.async_add_import_executor_job(
         import_module, ".coordinator", __package__
     )

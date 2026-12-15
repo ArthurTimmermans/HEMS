@@ -5,8 +5,9 @@ from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from custom_components.hems.budget import budget_price
+from custom_components.hems.budget import budget_export
 from custom_components.hems.engine import NL, Config, Readings, calculate
+from custom_components.hems.prices import Price
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "dist" / "hems-preview.html"
@@ -110,16 +111,13 @@ def example():
             ]
         )
     )
-    prices = [
-        budget_price(
-            first + timedelta(hours=i),
-            price,
-            fee_net=0.014,
-            tax_net=0.09,
-            bonus_enabled=True,
-        )
-        for i, price in enumerate(market)
-    ]
+    prices = []
+    for i, spot in enumerate(market):
+        start = first + timedelta(hours=i)
+        # Simulate final supplier rates. The live integration reads these from HA.
+        buy = (spot + 0.014 + 0.09) * 1.21
+        sell, bonus = budget_export(start, spot, bonus_enabled=True)
+        prices.append(Price(start, buy, sell, bonus))
     forecast = {p.start: pv[p.start.astimezone(NL).hour] for p in prices}
     settings = asdict(Config()) | {
         "ev_target": 23,

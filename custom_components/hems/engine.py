@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, fields
 from datetime import UTC, datetime, time, timedelta
-from math import ceil, isfinite
+from math import ceil
 from zoneinfo import ZoneInfo
 
-from .budget import BONUS_LIMIT_KWH, Price
+from .budget import BONUS_LIMIT_KWH
 from .forecast import forecast, load_profile
 from .planner import EV, Config, Plan, Slot, Step, plan
+from .prices import Price
 
 NL = ZoneInfo("Europe/Amsterdam")
 HOUR = timedelta(hours=1)
@@ -23,39 +24,6 @@ class Readings:
     ev_kw: float = 0.0
     connected: bool = False
     session_kwh: float = 0.0
-
-
-def sensor_prices(rows: list[dict], now: datetime) -> list[Price]:
-    """Accept an alternative supplier's final hourly buy/sell prices in EUR/kWh."""
-    start = now.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
-    tomorrow = start.astimezone(NL).date() + timedelta(days=1)
-    rates = {}
-    try:
-        for row in rows:
-            stamp = datetime.fromisoformat(row["start"])
-            if (
-                stamp.utcoffset() is None
-                or stamp.minute
-                or stamp.second
-                or stamp.microsecond
-            ):
-                raise ValueError("Expected offset-aware hourly price timestamps")
-            stamp = stamp.astimezone(UTC)
-            if stamp < start or stamp.astimezone(NL).date() > tomorrow:
-                continue
-            buy, sell = float(row["buy"]), float(row["sell"])
-            if stamp in rates or not isfinite(buy) or not isfinite(sell):
-                raise ValueError("Duplicate or invalid price")
-            rates[stamp] = Price(stamp, sell, buy, sell, 0)
-    except (TypeError, KeyError, OverflowError) as err:
-        raise ValueError("Missing or malformed hourly prices") from err
-    result = []
-    while start in rates:
-        result.append(rates[start])
-        start += HOUR
-    if not result:
-        raise ValueError("No current hourly price")
-    return result
 
 
 def household_history(

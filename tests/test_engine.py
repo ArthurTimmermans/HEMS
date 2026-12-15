@@ -3,10 +3,10 @@
 import json
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
-from custom_components.hems.budget import Price, budget_price
 from custom_components.hems.engine import (
     HOUR,
     NL,
@@ -14,9 +14,9 @@ from custom_components.hems.engine import (
     calculate,
     household_history,
     next_departure,
-    sensor_prices,
 )
 from custom_components.hems.planner import Config
+from custom_components.hems.prices import Price, entity_prices
 from scripts.preview import example
 
 NOW = datetime(2027, 1, 15, 19, tzinfo=UTC)  # 20:00 CET
@@ -29,8 +29,18 @@ READINGS = Readings(0.5, 0, 60, connected=True, session_kwh=2)
 HISTORY = dict.fromkeys(range(24), 0.5)
 
 
+def sensor_prices(rows, now):
+    state = SimpleNamespace(state="0.5", attributes={"prices": rows})
+    return entity_prices(
+        {"import_sensor": "sensor.paired", "export_mode": "paired"},
+        lambda _: state,
+        now,
+        [],
+    )
+
+
 def rates(count=4):
-    return [Price(NOW + i * HOUR, 0.1, 0.25, 0.1, 0) for i in range(count)]
+    return [Price(NOW + i * HOUR, 0.25, 0.1) for i in range(count)]
 
 
 def test_deferral_respects_grid_and_household_before_departure():
@@ -98,17 +108,7 @@ def test_bad_sensor_prices(value):
 
 def test_bonus_conservative_when_near_delivery_year_cap():
     now = NOW - 8 * HOUR
-    prices = [
-        budget_price(
-            now + HOUR * i,
-            0.1,
-            fee_net=0.01,
-            tax_net=0.1,
-            bonus_enabled=True,
-            exported_kwh=4998,
-        )
-        for i in range(2)
-    ]
+    prices = [Price(now + HOUR * i, 0.2541, 0.13, 0.03) for i in range(2)]
     _, data = calculate(
         SETTINGS,
         now,

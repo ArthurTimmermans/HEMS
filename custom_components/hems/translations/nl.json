@@ -12,16 +12,14 @@
           "forecast_entry": "Forecast.Solar-installatie",
           "ev_power": "Laadvermogen auto",
           "ev_mode": "Opladermodus of laadverzoek",
-          "ev_energy": "Geleverde energie in deze laadsessie",
-          "prices_sensor": "Alternatieve uurprijssensor"
+          "ev_energy": "Geleverde energie in deze laadsessie"
         },
         "data_description": {
           "load_sensor": "Brutoverbruik in W of kW inclusief de auto, zonder het laden van de thuisbatterij. Gebruik hier geen netto P1-vermogen.",
           "solar_sensor": "Gebruik het gemeten AC-uitgangsvermogen van de omvormer in W of kW.",
           "ev_power": "HEMS trekt dit af van het historische verbruik en blokkeert ontladen van de thuisbatterij tijdens het laden van de auto.",
           "ev_mode": "Kies voor laadplanning de Zaptec-opladermodus of een binaire sensor voor het laadverzoek en vul alle drie de autovelden in.",
-          "ev_energy": "Het sessietotaal in Wh of kWh. Deze teller moet bij iedere nieuwe sessie op nul beginnen.",
-          "prices_sensor": "Laat leeg voor Budget Energie. Een andere sensor moet het attribuut prices met de velden start, buy en sell per uur aanbieden."
+          "ev_energy": "Het sessietotaal in Wh of kWh. Deze teller moet bij iedere nieuwe sessie op nul beginnen."
         }
       },
       "equipment": {
@@ -44,31 +42,66 @@
           "ev_target": "Kies nul om laadplanning uit te schakelen. De al geladen energie van deze sessie telt mee voor dit doel."
         }
       },
-      "contract": {
-        "title": "Budget Energie dynamische stroom",
-        "description": "Gebruik je eigen contract. HEMS rekent met 21% btw en de terugleverregels vanaf 2027. De schatting houdt geen rekening met vaste kosten, saldering of de maandelijkse verrekening.",
+      "prices": {
+        "title": "Stroomprijzen kiezen",
+        "description": "Gebruik je Budget Thuis Dynamic Prices? Kies dan Current price. Deze sensor bevat de uurprijzen van vandaag en, zodra ze bekend zijn, ook die van morgen. Laat de aparte prijsverwachting leeg.",
         "data": {
-          "fee_net": "Inkoopvergoeding stroom exclusief btw",
-          "tax_net": "Afwijkende energiebelasting exclusief btw",
-          "export_meter": "ZonneBonus inschakelen met een terugleverteller per leveringsjaar",
-          "budget_sensor": "Sensor van Budget Thuis Dynamic Prices"
+          "import_sensor": "Afnameprijs stroom",
+          "import_forecast": "Aparte prijsverwachting voor afname",
+          "export_mode": "Hoe bepaal je de terugleverprijs?"
         },
         "data_description": {
-          "fee_net": "Vul alleen de inkoopopslag in euro per kWh in.",
-          "tax_net": "Verplicht bij de Budget-sensor om de beursprijs te berekenen. Laat bij de openbare tarieven leeg om de gepubliceerde energiebelasting te volgen.",
-          "export_meter": "Alleen bij recht op de bonus vanaf 2027. Kies de totale teruglevering in Wh of kWh vanaf de start van het huidige leveringsjaar. Laat leeg om de bonus buiten beschouwing te laten.",
-          "budget_sensor": "Laat leeg om de openbare tarieven van Budget op te halen. Kies voor lokale prijzen de huidigeprijssensor met raw_today en raw_tomorrow."
+          "import_sensor": "Kies de prijs die je per kWh betaalt, inclusief de inkoopvergoeding uit je contract, energiebelasting en btw.",
+          "import_forecast": "Optioneel. Kies een tweede sensor met afnameprijzen per tijdstip om toekomstige uren aan te vullen, bijvoorbeeld voor morgen."
+        }
+      },
+      "export": {
+        "title": "Terugleverprijs instellen",
+        "description": "Controleer de tarieven en vergoedingen in je stroomcontract. HEMS schat hiermee de opbrengst van de stroom die je teruglevert.",
+        "data": {
+          "export_sensor": "Netto terugleverprijs stroom",
+          "export_forecast": "Aparte prijsverwachting voor teruglevering",
+          "fixed_export": "Vaste terugleverprijs",
+          "tax_net": "Energiebelasting exclusief btw",
+          "export_meter": "Terugleverteller per leveringsjaar voor ZonneBonus",
+          "market_sensor": "Beursprijs stroom",
+          "market_includes_vat": "Beursprijs is inclusief 21% btw",
+          "purchase_fee_net": "Inkoopvergoeding exclusief btw",
+          "sale_fee_gross": "Verkoopvergoeding inclusief btw"
+        },
+        "data_description": {
+          "export_sensor": "Kies het bedrag dat je per kWh ontvangt na aftrek van eventuele terugleverkosten.",
+          "export_forecast": "Optioneel. Kies een tweede sensor met netto terugleverprijzen per tijdstip om toekomstige uren aan te vullen, bijvoorbeeld voor morgen.",
+          "fixed_export": "HEMS gebruikt dit nettobedrag per kWh voor elk uur.",
+          "tax_net": "HEMS haalt de btw en deze belasting uit site_price van de Budget-sensor om de beursprijs te schatten.",
+          "export_meter": "Heb je vanaf 2027 recht op ZonneBonus? Kies de totale teruglevering in Wh of kWh sinds het begin van dit leveringsjaar. Laat leeg om de bonus buiten beschouwing te laten.",
+          "market_sensor": "Kies de beursprijs zonder energiebelasting of opslagen van de leverancier.",
+          "market_includes_vat": "Controleer de btw-instelling van de beursprijssensor.",
+          "purchase_fee_net": "Neem de inkoopvergoeding per kWh over uit je FlexPrijsStroom-contract.",
+          "sale_fee_gross": "Neem de verkoopvergoeding per kWh over uit je FlexPrijsStroom-contract."
         }
       }
     },
     "error": {
       "duplicate_sensor": "Kies voor iedere meting een aparte sensor.",
       "missing_ev": "Kies voor laadplanning het laadvermogen, de opladermodus en het sessietotaal. Laat anders het laaddoel op nul staan.",
-      "missing_tax": "Vul de energiebelasting exclusief btw in om de terugleverprijs uit de Budget-sensor te berekenen."
+      "invalid_prices": "Controleer de prijzen, eenheden en tijdstippen. Voor het huidige uur moeten zowel de afnameprijs als de terugleverprijs beschikbaar zijn.",
+      "own_sensor": "HEMS kan de eigen sensoren niet als invoer gebruiken. Kies een onafhankelijke meting."
     },
     "abort": {
       "single_instance_allowed": "HEMS is al ingesteld. Kies Opnieuw configureren om de instellingen te wijzigen.",
       "reconfigure_successful": "De instellingen van HEMS zijn bijgewerkt."
+    }
+  },
+  "selector": {
+    "export_mode": {
+      "options": {
+        "sensor": "Netto terugleverprijs uit een aparte sensor",
+        "paired": "Afname en teruglevering in dezelfde sensor (buy/sell)",
+        "fixed": "Vaste terugleverprijs (€/kWh)",
+        "budget": "Budget Thuis op basis van site_price",
+        "flex": "FlexPrijsStroom voor Nederlandse huishoudens vanaf 2027 (beursprijs)"
+      }
     }
   }
 }

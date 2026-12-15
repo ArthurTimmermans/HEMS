@@ -7,13 +7,11 @@ import logging
 from datetime import datetime, timedelta
 from math import isfinite
 
-from aiohttp import ClientError
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import statistics_during_period
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_utc_time_change,
@@ -23,15 +21,10 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from . import DOMAIN
-from .budget import (
-    BONUS_LIMIT_KWH,
-    BUDGET_URL,
-    Price,
-    parse_budget,
-    parse_budget_sensor,
-)
-from .engine import HOUR, Readings, calculate, household_history, sensor_prices
+from .budget import BONUS_LIMIT_KWH
+from .engine import HOUR, Readings, calculate, household_history
 from .forecast import solar_profile
+from .prices import PRICE_INPUTS, entity_prices
 
 _LOGGER = logging.getLogger(__name__)
 POWER = {"W": 0.001, "kW": 1.0}
@@ -57,7 +50,6 @@ class HemsCoordinator(DataUpdateCoordinator[tuple[str, dict]]):
         self.settings = entry.data
         self._profile: dict[int, float] = {}
         self._profile_hour: datetime | None = None
-        self._cached_page: tuple[datetime, str] | None = None
 
     @callback
     def start_listeners(self) -> None:
@@ -79,7 +71,7 @@ class HemsCoordinator(DataUpdateCoordinator[tuple[str, dict]]):
         )
         watched = [
             self.settings[k]
-            for k in ("ev_mode", "ev_power", "prices_sensor", "budget_sensor")
+            for k in ("ev_mode", "ev_power", *PRICE_INPUTS)
             if k in self.settings
         ]
         if watched:
@@ -140,57 +132,6 @@ class HemsCoordinator(DataUpdateCoordinator[tuple[str, dict]]):
             self._reading("ev_energy", ENERGY, now) if active else 0,
         )
 
-    async def _prices(self, now, warnings, exported) -> list[Price]:
-        if "prices_sensor" in self.settings:
-            return sensor_prices(
-                self._state("prices_sensor").attributes.get("prices", []), now
-            )
-        if "budget_sensor" in self.settings:
-            return parse_budget_sensor(
-                self._state("budget_sensor").attributes,
-                now,
-                fee_net=self.settings["fee_net"],
-                tax_net=self.settings["tax_net"],
-                bonus_enabled="export_meter" in self.settings,
-                exported_kwh=exported,
-            )
-
-        def parse(html):
-            return parse_budget(
-                html,
-                now,
-                fee_net=self.settings["fee_net"],
-                tax_net=self.settings.get("tax_net"),
-                bonus_enabled="export_meter" in self.settings,
-                exported_kwh=exported,
-            )
-
-        page = self._cached_page
-        if (
-            not page
-            or now - page[0] >= timedelta(minutes=14)
-            or page[0].hour != now.hour
-        ):
-            try:
-                async with asyncio.timeout(12):
-                    async with async_get_clientsession(self.hass).get(
-                        BUDGET_URL
-                    ) as response:
-                        response.raise_for_status()
-                        html = await response.text()
-                rates = await self.hass.async_add_executor_job(parse, html)
-            except (ClientError, TimeoutError, ValueError):
-                if not page or now - page[0] > 24 * HOUR:
-                    raise
-                warnings.append(
-                    "Budget refresh failed. Using previously published hourly rates."
-                )
-            else:
-                self._cached_page = (now, html)
-                return rates
-        # Always re-parse relative to the current hour and bonus entitlement.
-        return await self.hass.async_add_executor_job(parse, page[1])
-
     async def _history(self, now: datetime) -> dict[int, float]:
         if "recorder" not in self.hass.config.components:
             return {}
@@ -242,7 +183,9 @@ class HemsCoordinator(DataUpdateCoordinator[tuple[str, dict]]):
                 except ValueError:
                     exported = BONUS_LIMIT_KWH
                     warnings.append("Export meter unavailable. ZonneBonus excluded.")
-            prices = await self._prices(now, warnings, exported)
+            prices = entity_prices(
+                self.settings, self.hass.states.get, now, warnings, exported
+            )
             history, solar = await asyncio.gather(self._history(now), self._solar())
             readings = self._readings(now, warnings)
             # Never serve a previous-hour recommendation if a request crossed the boundary.
@@ -261,7 +204,7 @@ class HemsCoordinator(DataUpdateCoordinator[tuple[str, dict]]):
                 warnings,
                 exported,
             )
-        except (ValueError, ClientError, TimeoutError, HomeAssistantError) as err:
+        except (ValueError, TimeoutError, HomeAssistantError) as err:
             raise UpdateFailed(
                 f"Cannot calculate a current shadow plan: {err}"
             ) from err

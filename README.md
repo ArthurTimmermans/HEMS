@@ -15,7 +15,7 @@ With Python 3.13 or 3.14 and timezone data installed, run `python -m scripts.pre
 Tested with Home Assistant Core 2026.12.2. The repository uses the [HACS integration layout](https://www.hacs.xyz/docs/publish/integration/). The **Verify HEMS** workflow provides an installation ZIP and a standalone HTML preview in the successful run’s **Artifacts** section. To build the ZIP locally, run `python -m scripts.package`. It includes the integration and optional dashboard card with paths relative to the Home Assistant configuration directory.
 
 1. Extract the installation ZIP into the Home Assistant configuration directory, or copy the complete `custom_components/hems` directory under the Home Assistant configuration directory, keeping the path `custom_components/hems/manifest.json`. Restart Home Assistant after copying the files.
-2. Configure [Forecast.Solar](https://www.home-assistant.io/integrations/forecast_solar/) for your installation. Enable Recorder statistics on household and charger power for demand forecasting.
+2. Set up your supplier’s Home Assistant integration and [Forecast.Solar](https://www.home-assistant.io/integrations/forecast_solar/) for your installation. Enable Recorder statistics on household and charger power for demand forecasting.
 3. Go to **Settings → Devices & services → Add integration → HEMS**. The setup forms support Dutch and English. Choose **Reconfigure** on the HEMS entry to adjust settings later.
 4. Check the Plan sensor, its warnings, import and export prices against your contract, and forecast values against the device sensors. The optional card below displays the same data.
 
@@ -35,26 +35,69 @@ EV scheduling is optional. Leave the session target at zero for observation only
 
 Confirm the example values for the actual installation. The defaults assume 5.12 kWh capacity, a 10% reserve, 0.8 kW maximum charge and discharge, 90% round-trip efficiency, €0.03 wear per discharged kWh and an 11 kW symmetric net grid limit. Disable simulated curtailment if the inverter cannot limit production.
 
-### Tariffs from January 2027
+### Electricity price entities
 
-For Budget Energie, leave **Alternative hourly price sensor** blank. Enter the personal electricity purchase surcharge, excluding VAT, in €/kWh. Choose one Budget source.
+HEMS reads prices exclusively from Home Assistant. The supplier integration handles fetching data and applying the contract's import charges. Change the mapping under **Settings → Devices & services → HEMS → Reconfigure**. The planner, dashboard and measurement sensors stay the same when you switch suppliers.
 
-- **Public page** — leave the Budget sensor blank. The integration reads [Budget's hourly table](https://www.budgetthuis.nl/energie/klantenservice/actuele-dynamische-tarieven). It uses each hour's market price and energy tax. Leave the tax override blank to follow the published tax. This feed uses embedded page data and may change. Cached prices remain usable for up to 24 hours only if they explicitly cover the current hour.
-- **Budget Thuis Dynamic Prices** — choose its Current price sensor and enter the applicable energy tax excluding VAT. HEMS reads `raw_today` and `raw_tomorrow` and matches timestamped intervals. It derives the market price from `site_price / 1.21 - tax`. The selected sensor must expose this page price including VAT and tax but excluding the personal surcharge. Update the tax setting when it changes. This option makes no separate request to Budget.
+| Setting | What to select |
+| --- | --- |
+| **Electricity import price** | Required. All-in electricity purchase price including tax, fees and VAT. Prefer a sensor that also carries today's and tomorrow's hourly data. |
+| **Separate import price forecast** | Optional. A second entity with timestamped prices when the first sensor only reports the current rate or today's schedule. |
+| **How to determine the export price** | Required. Choose one of the methods below. Only the relevant fields appear on the next screen. |
 
-Both use [Budget's import pricing](https://www.budgetthuis.nl/energie/klantenservice/dynamische-tarieven) of (market + purchase fee + energy tax) × 1.21. Export uses the hourly market price plus any eligible solar bonus. A negative market price can still mean a positive import price. The model preserves negative export rates because the [zero floor applies to the whole month](https://www.budgetthuis.nl/energie/maandelijks-aanpassen-variabele-tarieven). It estimates marginal cost, excluding monthly settlement, pre-2027 netting and fixed charges. Runs before January 2027 preview the post-netting model with the bonus disabled.
+| Export method | Additional inputs |
+| --- | --- |
+| **Separate sensor** | Net amount received per kWh, including any export charges. Optionally select a separate timestamped export forecast. |
+| **Same sensor** | No other inputs. Each row on the import entity supplies both `buy` and `sell`. |
+| **Fixed** | Enter a contractual constant in €/kWh. HEMS uses it throughout the import schedule. |
+| **Budget Thuis estimate** | Use the existing Budget entity and enter the energy tax excluding VAT per kWh. Optionally select the delivery-year export meter for ZonneBonus. |
+| **FlexPrijsStroom** | Select a spot-price entity, indicate whether its price includes 21% VAT, and enter the contractual purchase fee excluding VAT and sale fee including VAT per kWh. This estimates marginal export rates for Dutch household contracts from 2027. |
+
+#### Budget Energie
+
+For [Budget Thuis Dynamic Prices](https://github.com/lvaoliveira/ha-budgetthuis-prices), select its **Current price** sensor as the import entity. Leave the separate forecast blank. HEMS uses each timestamped `price` in `raw_today` and `raw_tomorrow` exactly as supplied. Set the purchase fee in the Budget integration once. The next-hour, average, cheapest-hour and highest-price sensors are unnecessary.
+
+Choose a separate net export sensor if available. Otherwise, **Budget Thuis estimate** derives the market price as `site_price / 1.21 - energy_tax_ex_vat`. This assumes the site's displayed price includes VAT and energy tax and excludes the personal surcharge. Update the tax setting when it changes. This calculation affects only export. A negative market price can still coincide with a positive all-in purchase price.
 
 **ZonneBonus is opt-in.** Check [Budget's conditions](https://www.budgetthuis.nl/docs/Actievoorwaarden_ZonneBonus.pdf), including meter consent. Select a meter for total exports since the current delivery-year anniversary, counting from 1 January 2027 at the earliest. The planner adds 30% of positive market prices in eligible Dutch hours, up to €0.06/kWh, within the first 5,000 kWh of exports. It excludes the bonus if the meter is missing or the projected maximum PV surplus could exhaust the allowance in that hour. This conservative estimate can understate the final bonus. The planner never exports battery energy or discharges to increase PV exports.
 
-For another supplier, choose **Alternative hourly price sensor** on the first screen. This skips the Budget step. The sensor must have a `prices` attribute with an array of final EUR/kWh rates, one per hour, including an explicit UTC offset. For example, a single hour could be represented as follows.
+#### Vattenfall
+
+With [Vattenfall Dynamic Prices](https://github.com/MiranoVerhoef/Vattenfall-HomeAssistant), choose **Stroom All-in forecast 24 uur** as the import sensor. Its timestamped `forecast_blocks` include the current period. The text shown as its state is ignored. Alternatively the [Freshcoders integration](https://github.com/freshcoders/ha-vattenfall) exposes an electricity sensor with `hourly_prices`. Confirm that your selected import feed matches your personal all-in price.
+
+For export, choose a net export sensor, a fixed contractual rate, or the optional FlexPrijsStroom estimate. For the latter, select **Stroom Beurs forecast 24 uur** or another hourly spot feed. Verify its VAT basis. A wholesale spot price alone does not include your selling fee. Under [FlexPrijsStroom §13.3](https://www.vattenfall.nl/media/_0vattenfall/voorwaarden/productvoorwaarden/2026_02_19/6373_005-pvw-flexprijsstroom.pdf#page=8), the 2027–2029 estimate uses the higher of the net spot price and half the sum of net spot and net purchase fee, then subtracts the gross sale fee. From 2030 the hourly minimum drops away.
+
+Both optional estimates preview post-netting terms for dates before 2027. They retain negative hours. They exclude fixed charges, pre-2027 netting and monthly settlement, including [Budget's monthly zero floor](https://www.budgetthuis.nl/energie/maandelijks-aanpassen-variabele-tarieven). Verify these estimates against your contract before relying on them.
+
+#### Other providers and data requirements
+
+No special integration name or entity ID is required. HEMS accepts the following arrays of hourly records in an entity's attributes.
+
+| Attribute | Time fields | Price fields |
+| --- | --- | --- |
+| `prices` | `start`, optional `end` | `buy` and `sell` together, or `price` or `value` for one side |
+| `raw_today`, `raw_tomorrow` | `start`, `end` | `price`, plus `site_price` only for the Budget estimate |
+| `hourly_prices` or `today_prices`, `tomorrow_prices` | `from`, `to` | `price` |
+| `forecast_blocks` or `forecast` | `start`, `end` | `value` |
+
+For example, the following is a `prices` attribute for the **Same sensor** method. Amounts are in €/kWh.
 
 ```json
-[{"start":"2027-01-15T13:00:00+01:00","buy":0.21,"sell":0.08}]
+[
+  {"start": "2027-01-15T23:00:00+01:00", "buy": 0.21, "sell": 0.08},
+  {"start": "2027-01-16T00:00:00+01:00", "buy": 0.12, "sell": -0.02}
+]
 ```
+
+- Use hourly ISO timestamps with UTC offsets. The two repeated autumn hours have different offsets. Sub-hourly records require upstream conversion to the contract's hourly rates.
+- HEMS accepts EUR/kWh, €/kWh, ct/kWh and EUR/MWh. Row `unit` takes precedence over the entity's `unit_of_measurement`. Rows without either use EUR/kWh. A numeric current-only sensor must declare a supported unit and report in the current hour.
+- Timestamped data takes precedence over a scalar. When two schedules overlap, the primary schedule wins. HEMS joins the two sides by timestamp, starts at the current hour and stops at the first missing price or the end of tomorrow. It never repeats today's rates into tomorrow.
+- Price and forecast changes trigger a refresh. If a separate forecast goes offline, the plan uses the remaining matched hours and reports a warning. A missing current rate makes the plan unavailable. With only current rates, expect a single interval and limited battery scheduling.
+- Upgrading from 0.1.0 preserves paired and Budget sensor selections. A previous direct web configuration needs **Reconfigure** to select a Home Assistant price entity. The old HEMS purchase surcharge is discarded.
 
 ### Optional dashboard card
 
-If installing from a checkout, copy [hems-plan-card.js](dashboard/hems-plan-card.js) to `www/hems-plan-card.js` in the Home Assistant configuration directory before restarting. Under **Settings → Dashboards → Resources**, register `/local/hems-plan-card.js?v=0.1.0` as a JavaScript module. Enable advanced mode in your profile if Resources is hidden. In a dashboard, add a **Manual** card with the following configuration. Change the entity ID if Home Assistant assigned a different one. A wide section or panel view gives the chart more room.
+If installing from a checkout, copy [hems-plan-card.js](dashboard/hems-plan-card.js) to `www/hems-plan-card.js` in the Home Assistant configuration directory before restarting. Under **Settings → Dashboards → Resources**, register `/local/hems-plan-card.js?v=0.2.0` as a JavaScript module. Enable advanced mode in your profile if Resources is hidden. In a dashboard, add a **Manual** card with the following configuration. Change the entity ID if Home Assistant assigned a different one. A wide section or panel view gives the chart more room.
 
 ```yaml
 type: custom:hems-plan-card

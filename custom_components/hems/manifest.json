@@ -6,9 +6,9 @@
   "config_flow": true,
   "documentation": "https://github.com/ArthurTimmermans/HEMS",
   "integration_type": "service",
-  "iot_class": "cloud_polling",
+  "iot_class": "local_polling",
   "issue_tracker": "https://github.com/ArthurTimmermans/HEMS/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.1.0"
+  "version": "0.2.0"
 }
