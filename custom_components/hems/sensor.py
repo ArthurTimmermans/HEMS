@@ -30,6 +30,13 @@ SENSORS = (
         suggested_display_precision=4,
     ),
     SensorEntityDescription(
+        key="spot",
+        name="Net spot price",
+        native_unit_of_measurement="EUR/kWh",
+        icon="mdi:chart-line",
+        suggested_display_precision=6,
+    ),
+    SensorEntityDescription(
         key="savings",
         name="Projected savings",
         native_unit_of_measurement="EUR",
@@ -65,7 +72,10 @@ SENSORS = (
 
 async def async_setup_entry(hass, entry, async_add_entities) -> None:
     async_add_entities(
-        HemsSensor(entry.runtime_data, description) for description in SENSORS
+        HemsSensor(entry.runtime_data, description)
+        for description in SENSORS
+        if description.key != "spot"
+        or entry.data.get("export_mode") in ("budget", "flex")
     )
 
 
@@ -98,6 +108,8 @@ class HemsSensor(CoordinatorEntity[HemsCoordinator], SensorEntity):
             return round(data["baseline"] - data["cost"], 5)
         if key == "unmet_kwh":
             return data[key]
+        if key == "spot":
+            return data["steps"][0].get("spot")
         return data["steps"][0][key]
 
     @property

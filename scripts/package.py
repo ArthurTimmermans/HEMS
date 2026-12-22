@@ -16,7 +16,7 @@ def main() -> None:
     files = {
         file.relative_to(ROOT).as_posix(): file
         for file in COMPONENT.rglob("*")
-        if file.suffix in {".js", ".json", ".py"}
+        if file.suffix in {".js", ".mjs", ".json", ".py"}
     }
     with ZipFile(target, "w") as archive:
         for name, file in sorted(files.items()):

@@ -10,9 +10,11 @@ HEMS plans when to use solar energy, charge or discharge a home battery, and cha
 
 With Python 3.13 or 3.14 and timezone data installed, run `python -m scripts.preview` from the repository root. Open `dist/hems-preview.html` in a browser. The planner uses synthetic data for two June days, including negative import prices and a 07:00 departure. Select an interval or use the arrow keys to explore device actions. Switch to **Power** to compare solar production with household demand.
 
+Open `dist/hems-compare.html` to try the provider calculator. Change the prices and fees, select different periods and inspect the cost breakdown. All meter readings, rates and offers in this offline example are fictional. Both previews run locally without a Home Assistant connection.
+
 ## Install
 
-Tested with Home Assistant Core 2026.12.2. The repository uses the [HACS integration layout](https://www.hacs.xyz/docs/publish/integration/). The **Verify HEMS** workflow provides an installation ZIP and a standalone HTML preview in the successful run’s **Artifacts** section. To build the ZIP locally, run `python -m scripts.package`. The ZIP contains the integration, both dashboard views and the plan card under `custom_components/hems`.
+Tested with Home Assistant Core 2026.12.2. The repository uses the [HACS integration layout](https://www.hacs.xyz/docs/publish/integration/). The **Verify HEMS** workflow provides an installation ZIP and two standalone HTML previews in the successful run’s **Artifacts** section. To build the ZIP locally, run `python -m scripts.package`. The ZIP contains the integration, all three dashboard views and their cards under `custom_components/hems`.
 
 1. Extract the installation ZIP into the Home Assistant configuration directory, or copy the complete `custom_components/hems` directory under the Home Assistant configuration directory, keeping the path `custom_components/hems/manifest.json`. Restart Home Assistant after copying the files.
 2. Set up your existing price, equipment and optional solar forecast integrations in Home Assistant. Enable Recorder statistics on household and charger power for demand forecasting.
@@ -25,11 +27,30 @@ When HEMS loads, it adds a read-only dashboard to Home Assistant. The dashboard 
 
 - **Plan** shows the hourly price and power charts, forecast totals, expected costs, warnings and proposed device actions. It uses the Plan sensor assigned to this HEMS entry.
 - **Live** shows the selected household meter, each inverter, battery level and the current import and export rates calculated by HEMS. It uses the original units and signs of the measurements. With Home Assistant History enabled, it includes 24-hour power graphs. The charger section appears only when EV power is configured. Both views distinguish observation from scheduling.
+- **Compare** estimates what different electricity offers would cost for the same usage. The calculator runs in your browser. Edits are temporary and cannot change HEMS, apply a tariff or control a device.
 - **Extra dashboard readings (optional)** on the first setup or reconfiguration screen adds net grid power, measured battery charge and discharge power, stored energy and tomorrow’s total solar forecast. These readings only affect the display. HEMS can find tomorrow’s energy sensor automatically for the selected Forecast.Solar installation or use a separate tomorrow forecast sensor with a Wh or kWh state.
 
 Change devices via **Settings → Devices & services → HEMS → Reconfigure**. The dashboard follows these settings and looks up HEMS outputs in the entity registry, so another home can use different entity names. When an upstream input gets a new entity ID, select it again in HEMS. Disabling or removing HEMS removes its sidebar panel. The sensors can also run on an installation without the frontend.
 
-**Upgrading from 0.3 or earlier.** Update HEMS and restart Home Assistant. The dashboard is generated from the installed version and the browser gets a new card URL whenever its contents change. Refresh an already open tab if it still shows the previous version. HEMS leaves existing dashboards, files and resources alone. If a dashboard already has the title HEMS, the new sidebar entry is **HEMS (managed)**. Its normal paths are `/hems-energy/plan` and `/hems-energy/live`. If that dashboard address is taken, HEMS chooses a free numbered suffix. You can keep a manually created dashboard for custom layouts or hide it after comparing both views.
+**Upgrading HEMS.** Update HEMS and restart Home Assistant. The dashboard is generated from the installed version and the browser gets a new card URL whenever its contents change. Refresh an already open tab if it still shows the previous version. HEMS leaves existing dashboards, files and resources alone. If a dashboard already has the title HEMS, the new sidebar entry is **HEMS (managed)**. Its normal paths are `/hems-energy/plan`, `/hems-energy/live` and `/hems-energy/compare`. If that dashboard address is taken, HEMS chooses a free numbered suffix.
+
+### Compare electricity offers
+
+1. Choose a usage period in **HEMS → Compare**. Select the **Reference** row to enter your current contract's monthly fees and yearly credit. Zero omits that item.
+2. Select **New offer** and choose its tariff. Enter prices in cents per kWh and standing fees and discounts in euros. Use your own contract or quote. HEMS does not fetch personal offers. **Add offer** lets you compare up to six contracts including the reference.
+3. Check how many hours were priced. Offers are sorted by estimated cost. Select one to see its cost components, usage-weighted rates and, for fixed offers with grid imports, the import rate that would match the reference.
+
+| Period | Usage and prices |
+| --- | --- |
+| Plan | Reuses the current schedule and the remaining fraction of the first hour. Every offer sees the same grid flows. The calculator does not reschedule the battery or EV. It excludes wear and changes in stored energy, so the total can differ from Plan. |
+| 7 or 30 days | Reads separate grid import and export meters from Home Assistant Energy for completed Amsterdam days. Requires cumulative Recorder statistics. Hourly tariffs also need the relevant HEMS sensor history. |
+| Annual | Enter grid imports and exports yourself or choose **Load 365 days**. Only complete meter history replaces your entries. Enter fixed rates or separate import and export averages weighted by the kWh in each hour. This mode does not extrapolate a few days of dynamic prices. |
+
+Use grid energy bought and sold, in kWh. Adding gross solar production or EV charging again would double count energy. **HEMS rates** uses the configured all-in purchase price and export payment. **Fixed price** takes the two rates directly. **HEMS rates + differences** adds a signed amount to each rate. A positive export difference increases income. A negative net export rate means you pay to export.
+
+**Budget Thuis Dynamic** and **Vattenfall FlexPrijsStroom** estimate post-netting prices from the same hourly market series. The **Net spot price** sensor and plan steps provide that series only when the Budget or Flex export method is configured. Its history starts after installation. Enter the purchase fee and shared energy tax excluding VAT. The calculator adds 21% VAT to the sum of those amounts and net spot for imports. Enter the Flex sale fee including VAT. See [Budget's contract terms](https://www.budgetthuis.nl/docs/productvoorwaarden_dynamisch_contract.pdf) and [FlexPrijsStroom §13.3](https://www.vattenfall.nl/media/_0vattenfall/voorwaarden/productvoorwaarden/2026_02_19/6373_005-pvw-flexprijsstroom.pdf#page=8) for how exports are valued.
+
+**Coverage and limits.** Every ranked offer uses the same hours. Missing meter intervals and identified price gaps are excluded. History carries a price forward until a change or an unavailable state, so a silent Recorder outage can look like an unchanged rate. Short retention can reduce coverage. An offer with no usable prices is excluded. Standing fees including any fixed feed-in costs and yearly credits are prorated over 8,760 hours. The estimates omit common grid charges, tax credits, pre-2027 netting and monthly settlement floors. The supplier templates omit additional bonuses. The HEMS reference retains adjustments already in its rates. Check your contract against a representative period before drawing conclusions.
 
 ### Equipment and forecast entities
 
@@ -175,6 +196,8 @@ ruff check .
 ruff format --check .
 python -m pytest -q
 node --check custom_components/hems/frontend/hems-plan-card.js
+node --check custom_components/hems/frontend/hems-comparison-card.mjs
+node --test tests/*.test.mjs
 python -m scripts.preview
 python -m scripts.package
 ```

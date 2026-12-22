@@ -22,6 +22,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.json import json_bytes
 
+from custom_components.hems import dashboard as hems_dashboard
 from custom_components.hems.dashboard import CARD_FILE, CARD_URL, DASHBOARD_PATH
 
 NOW = datetime(2027, 1, 1, 11, 15, tzinfo=UTC)
@@ -221,6 +222,8 @@ async def test_setup_plan_and_unload(hass):
     assert plan.attributes["mode"] == "shadow"
     assert plan.attributes["soc_pct"] == 50
     steps = plan.attributes["steps"]
+    assert "spot" not in steps[0]
+    assert hass.states.get("sensor.hems_net_spot_price") is None
     assert steps[0]["load_kw"] == 0.75
     assert steps[1]["solar_kw"] == 1.0
     assert steps[1]["sell"] == 0.15
@@ -322,9 +325,12 @@ async def test_local_budget_sensor_uses_hour_and_contract_instead_of_stale_state
     assert entry.state is ConfigEntryState.LOADED
     assert _rate(hass, "import") == pytest.approx(0.242)
     assert _rate(hass, "export") == pytest.approx(0.13)
+    assert _rate(hass, "net_spot") == pytest.approx(0.10)
+    assert hass.states.get("sensor.hems_plan").attributes["steps"][0]["spot"] == 0.1
     hass.states.async_set("sensor.exported", "5000", {"unit_of_measurement": "kWh"})
     await entry.runtime_data.async_refresh()
     assert _rate(hass, "export") == pytest.approx(0.10)
+    assert _rate(hass, "net_spot") == pytest.approx(0.10)
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -391,7 +397,7 @@ async def test_separate_tomorrow_forecast_extends_plan_when_available(hass, late
 @pytest.mark.asyncio
 async def test_reconfigure_changes_supplier_and_replaces_listeners(hass):
     """Preserve the entry while retiring the old source and contract data."""
-    forecast = _measurements(hass)
+    boards, forecast = _frontend(hass)
     _price(hass, "sensor.budget", 0.99, raw_today=_rows(0, 3, 0.242, site_price=0.2299))
     entry = await _configure(
         hass,
@@ -399,6 +405,10 @@ async def test_reconfigure_changes_supplier_and_replaces_listeners(hass):
         {"tax_net": 0.09},
     )
     assert _rate(hass, "export") == pytest.approx(0.10)  # No bonus meter.
+    card = await _comparison(boards)
+    assert card["spot"] == "sensor.hems_net_spot_price"
+    assert card["tax_net"] == 0.09
+    assert card["export_mode"] == "budget"
     _price(hass, "sensor.new_supplier", 0.33)
     await _configure(
         hass,
@@ -410,6 +420,12 @@ async def test_reconfigure_changes_supplier_and_replaces_listeners(hass):
     assert "tax_net" not in entry.data
     assert _rate(hass, "import") == pytest.approx(0.33)
     assert _rate(hass, "export") == pytest.approx(0.06)
+    # The old spot entity can remain in the registry after changing suppliers.
+    assert await _comparison(boards) == card | {
+        "spot": None,
+        "tax_net": None,
+        "export_mode": "fixed",
+    }
     forecast.reset_mock()
     _price(hass, "sensor.budget", STATE_UNAVAILABLE)
     await hass.async_block_till_done()
@@ -422,7 +438,7 @@ async def test_reconfigure_changes_supplier_and_replaces_listeners(hass):
 
 @pytest.mark.asyncio
 async def test_flex_uses_market_sensor_for_export_only(hass):
-    _measurements(hass)
+    boards, _ = _frontend(hass)
     _price(hass, "sensor.import", 0.35)
     _price(hass, "sensor.market", 0.121)
     entry = await _configure(
@@ -437,9 +453,30 @@ async def test_flex_uses_market_sensor_for_export_only(hass):
     )
     assert _rate(hass, "import") == pytest.approx(0.35)
     assert _rate(hass, "export") == pytest.approx(0.095)
+    assert _rate(hass, "net_spot") == pytest.approx(0.10)
+    card = await _comparison(boards)
+    assert card == {
+        "type": "custom:hems-comparison-card",
+        "grid_options": {"columns": "full", "rows": "auto"},
+        "plan": "sensor.hems_plan",
+        "buy": "sensor.hems_import_price",
+        "sell": "sensor.hems_export_price",
+        "spot": "sensor.hems_net_spot_price",
+        "export_mode": "flex",
+        "tax_net": None,
+    }
+    assert hass.states.get(card["spot"]).attributes["unit_of_measurement"] == "EUR/kWh"
     _price(hass, "sensor.market", 0)
     await hass.async_block_till_done()
     assert _rate(hass, "export") == pytest.approx(0.005)
+    assert _rate(hass, "net_spot") == 0
+    registry = er.async_get(hass)
+    registry.async_update_entity(card["spot"], new_entity_id="sensor.renamed_spot")
+    assert (await _comparison(boards))["spot"] == "sensor.renamed_spot"
+    registry.async_update_entity(
+        "sensor.renamed_spot", disabled_by=er.RegistryEntryDisabler.USER
+    )
+    assert (await _comparison(boards))["spot"] is None
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -1000,6 +1037,11 @@ def _tiles(view):
     }
 
 
+async def _comparison(dashboards):
+    config = await dashboards[DASHBOARD_PATH].async_load(False)
+    return config["views"][2]["sections"][0]["cards"][0]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["storage", "yaml"])
 async def test_managed_dashboard_lifecycle(hass, mode):
@@ -1022,18 +1064,29 @@ async def test_managed_dashboard_lifecycle(hass, mode):
     panel = hass.data[frontend.DATA_PANELS][DASHBOARD_PATH]
     assert panel.component_name == "lovelace" and panel.show_in_sidebar
     assert panel.sidebar_title == "HEMS" and panel.config == {"mode": "yaml"}
-    assert await board.async_get_info() == {"mode": "yaml", "views": 2}
+    assert await board.async_get_info() == {"mode": "yaml", "views": 3}
     with pytest.raises(HomeAssistantError):
         await board.async_save({})
     module = f"{CARD_URL}?v={sha256(CARD_FILE.read_bytes()).hexdigest()[:16]}"
-    assert modules.urls == {"/local/user.js", module}
+    (comparison,) = modules.urls - {"/local/user.js", module}
+    base, name = comparison.rsplit("/", 1)
+    assert name == "hems-comparison-card.mjs"
+    assert base.startswith("/hems-assets/")
+    assert modules.urls == {"/local/user.js", module, comparison}
     config = json.loads(json_bytes(await board.async_json(False)))
-    plan, live = config["views"]
-    assert [plan["path"], live["path"]] == ["plan", "live"]
+    plan, live, compare = config["views"]
+    assert [view["path"] for view in config["views"]] == ["plan", "live", "compare"]
+    assert compare["title"] == "Compare" and compare["type"] == "sections"
+    (section,) = compare["sections"]
+    assert section["column_span"] == compare["max_columns"] == 3
+    (comparison_card,) = section["cards"]
     card = plan["sections"][0]["cards"][0]
     assert card["type"] == "custom:hems-managed-plan-card"
     assert card["charger"] == "none"
     assert card["entity"] != "sensor.hems_plan"
+    assert comparison_card["plan"] == card["entity"]
+    assert comparison_card["spot"] is None
+    assert comparison_card["tax_net"] is None
     assert hass.states.get(card["entity"]).attributes["mode"] == "shadow"
     assert set(_tiles(live)) == {
         "sensor.house",
@@ -1050,9 +1103,13 @@ async def test_managed_dashboard_lifecycle(hass, mode):
     registry.async_update_entity(
         "sensor.hems_import_price", new_entity_id="sensor.renamed_rate"
     )
-    plan, live = (await board.async_load(False))["views"]
+    plan, live, _ = (await board.async_load(False))["views"]
     assert plan["sections"][0]["cards"][0]["entity"] == "sensor.renamed_plan"
     assert "sensor.renamed_rate" in _tiles(live)
+    assert await _comparison(dashboards) == comparison_card | {
+        "plan": "sensor.renamed_plan",
+        "buy": "sensor.renamed_rate",
+    }
 
     hass.config.components.add("history")
     for entity in ("sensor.east", "sensor.west", "sensor.charging", "sensor.grid"):
@@ -1072,10 +1129,17 @@ async def test_managed_dashboard_lifecycle(hass, mode):
         },
     )
     assert list(dashboards) == [DASHBOARD_PATH]
-    assert modules.urls == {"/local/user.js", module}
+    assert modules.urls == {"/local/user.js", module, comparison}
     routes = [r.canonical for r in hass.http.app.router.resources()]
-    assert routes == [CARD_URL]
-    plan, live = (await dashboards[DASHBOARD_PATH].async_load(True))["views"]
+    assert sorted(routes) == sorted(
+        [
+            CARD_URL,
+            comparison,
+            f"{base}/comparison.mjs",
+            f"{base}/comparison-history.mjs",
+        ]
+    )
+    plan, live, _ = (await dashboards[DASHBOARD_PATH].async_load(True))["views"]
     assert plan["sections"][0]["cards"][0]["entity"] == "sensor.renamed_plan"
     assert plan["sections"][0]["cards"][0]["charger"] == "observe"
     assert set(_tiles(live)) == {
@@ -1101,6 +1165,72 @@ async def test_managed_dashboard_lifecycle(hass, mode):
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert not dashboards and not frontend.async_panel_exists(hass, DASHBOARD_PATH)
     assert modules.urls == {"/local/user.js"}
+
+
+@pytest.mark.asyncio
+async def test_manual_comparison_with_disabled_sensors(hass):
+    """Keep annual inputs available, without passing disabled entities to the card."""
+    boards, _ = _frontend(hass)
+    entry = await _configure(
+        hass, {"import_sensor": "sensor.rates", "export_mode": "paired"}
+    )
+    registry = er.async_get(hass)
+    initial = await _comparison(boards)
+    for key in ("plan", "buy", "sell"):
+        registry.async_update_entity(
+            initial[key], disabled_by=er.RegistryEntryDisabler.USER
+        )
+    plan, _, compare = (await boards[DASHBOARD_PATH].async_load(False))["views"]
+    assert plan["sections"][0]["cards"][0]["type"] == "markdown"
+    assert compare["sections"][0]["cards"] == [
+        initial | {"plan": None, "buy": None, "sell": None}
+    ]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.asyncio
+async def test_comparison_dependency_changes_invalidate_all_modules(
+    hass, tmp_path, monkeypatch
+):
+    """Version the entry point and both relative imports on any file change."""
+    _frontend(hass)
+    files = tuple(tmp_path / path.name for path in hems_dashboard.COMPARISON_FILES)
+    for path in files:
+        path.write_text("export default 0")
+    monkeypatch.setattr(hems_dashboard, "COMPARISON_FILES", files)
+    modules = hass.data[frontend.DATA_EXTRA_MODULE_URL]
+    prices = {"import_sensor": "sensor.rates", "export_mode": "paired"}
+    entry = await _configure(hass, prices)
+    original = modules.urls
+    bases = set()
+    for index in range(len(files) + 1):
+        if index:
+            files[index - 1].write_text("export default 1")
+            await _configure(hass, prices, reconfigure=entry)
+        (url,) = (url for url in modules.urls if url.endswith(".mjs"))
+        base = url.rsplit("/", 1)[0]
+        assert base not in bases
+        bases.add(base)
+        routes = {route.canonical for route in hass.http.app.router.resources()}
+        assert {f"{base}/{file.name}" for file in files} <= routes
+        assert modules.urls == {url} | {m for m in original if not m.endswith(".mjs")}
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.asyncio
+async def test_existing_frontend_module_survives_unload(hass):
+    """A module registered by the user belongs to the user across entry reloads."""
+    _frontend(hass)
+    modules = hass.data[frontend.DATA_EXTRA_MODULE_URL]
+    prices = {"import_sensor": "sensor.rates", "export_mode": "paired"}
+    entry = await _configure(hass, prices)
+    (comparison,) = (url for url in modules.urls if url.endswith(".mjs"))
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    frontend.add_extra_js_url(hass, comparison)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert modules.urls == {"/local/user.js", comparison}
 
 
 @pytest.mark.asyncio
@@ -1130,7 +1260,7 @@ async def test_existing_dashboard_and_read_only_charger(hass):
     )
     board = dashboards[f"{DASHBOARD_PATH}-3"]
     assert board.config["title"] == "HEMS (managed)"
-    plan, live = (await board.async_load(False))["views"]
+    plan, live, _ = (await board.async_load(False))["views"]
     assert plan["sections"][0]["cards"][0]["charger"] == "schedule"
     assert live["sections"][2]["cards"][0]["heading"] == "EV charger"
     for helper in ("input_boolean.request", "input_number.needed"):

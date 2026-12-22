@@ -48,24 +48,67 @@ def test_budget_uses_contract_price_and_date_even_with_stale_scalar():
     )
     assert [p.import_price for p in result] == [0.27, 0.02]
     assert [p.export_price for p in result] == pytest.approx([0.1, -0.08])
+    assert [p.spot for p in result] == pytest.approx([0.1, -0.08])
     rates["in"].attributes["tomorrow_valid"] = False
     assert len(entity_prices(FIXED, rates.get, NOW, [])) == 1
 
 
-def test_vattenfall_forecast_aliases_and_separate_spot_schedule():
+def test_budget_spot_excludes_bonus_and_personal_import_charges():
+    noon = NOW.replace(hour=11)
+    state = sensor(raw_today=[row(noon, price=0.28, site_price=0.2299)])
+    settings = {
+        "import_sensor": "in",
+        "export_mode": "budget",
+        "tax_net": 0.09,
+        "export_meter": "exported",
+    }
+    (price,) = entity_prices(settings, lambda _: state, noon, [])
+    assert price.import_price == 0.28
+    assert price.spot == pytest.approx(0.10)
+    assert price.bonus == pytest.approx(0.03)
+    assert price.export_price == pytest.approx(0.13)
+
+
+@pytest.mark.parametrize("includes_vat", [True, False])
+def test_vattenfall_forecast_aliases_and_separate_spot_schedule(includes_vat):
     # The forecast entity carries display text and two names for the same list.
     imports = [row(NOW + i * HOUR, value=0.25, unit="€/kWh") for i in range(3)]
-    market = [
-        row(NOW + i * HOUR, value=v, unit="€/kWh")
-        for i, v in enumerate([0.121, 0, -0.121])
-    ]
+    values = [0.121, 0, -0.121] if includes_vat else [0.1, 0, -0.1]
+    market = [row(NOW + i * HOUR, value=v, unit="€/kWh") for i, v in enumerate(values)]
     rates = {
         "in": sensor("23:00-00:00", forecast_blocks=imports, forecast=imports),
         "spot": sensor("23:00-00:00", forecast=market),
     }
-    result = entity_prices(FLEX, rates.get, NOW, [])
+    result = entity_prices(
+        FLEX | {"market_includes_vat": includes_vat}, rates.get, NOW, []
+    )
     assert [p.import_price for p in result] == [0.25] * 3
+    assert [p.spot for p in result] == pytest.approx([0.1, 0, -0.1])
     assert [p.export_price for p in result] == pytest.approx([0.095, 0.005, -0.045])
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        FIXED,
+        {"import_sensor": "in", "export_mode": "paired"},
+        {"import_sensor": "in", "export_mode": "sensor", "export_sensor": "out"},
+    ],
+)
+def test_generic_rates_do_not_infer_spot_from_other_fields(settings):
+    source = sensor(prices=[row(NOW, buy=0.3, sell=0.1, market=0.05, site_price=0.2)])
+    (price,) = entity_prices(settings, lambda _: source, NOW, [])
+    assert price.spot is None
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [FLEX, {"import_sensor": "in", "export_mode": "budget", "tax_net": 0.09}],
+)
+def test_missing_market_source_never_falls_back_to_buy_or_sell(settings):
+    rates = {"in": sensor(prices=[row(NOW, buy=0.3, sell=0.1)])}
+    with pytest.raises(ValueError):
+        entity_prices(settings, rates.get, NOW, [])
 
 
 def test_flex_minimum_expires_in_2030():

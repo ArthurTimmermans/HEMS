@@ -108,7 +108,7 @@ def test_bad_sensor_prices(value):
 
 def test_bonus_conservative_when_near_delivery_year_cap():
     now = NOW - 8 * HOUR
-    prices = [Price(now + HOUR * i, 0.2541, 0.13, 0.03) for i in range(2)]
+    prices = [Price(now + HOUR * i, 0.2541, 0.13, 0.03, spot=0.1) for i in range(2)]
     _, data = calculate(
         SETTINGS,
         now,
@@ -120,7 +120,23 @@ def test_bonus_conservative_when_near_delivery_year_cap():
         4998,
     )
     assert [s["sell"] for s in data["steps"]] == [0.13, 0.1]
+    assert [s["spot"] for s in data["steps"]] == [0.1, 0.1]
     assert any("ZonneBonus" in w for w in data["warnings"])
+
+
+def test_spot_is_optional_per_interval_and_does_not_change_dispatch_or_cost():
+    now = NOW + timedelta(minutes=15)
+    prices = rates()
+    spots = [-0.12345678, 0, None, 0.23456789]
+    enriched = [replace(p, spot=v) for p, v in zip(prices, spots, strict=True)]
+    expected = calculate(SETTINGS, now, prices, READINGS, HISTORY, {}, [])
+    title, data = calculate(SETTINGS, now, enriched, READINGS, HISTORY, {}, [])
+    for step, spot in zip(data["steps"], spots, strict=True):
+        if spot is None:
+            assert "spot" not in step
+        else:
+            assert step.pop("spot") == spot
+    assert (title, data) == expected
 
 
 def test_profile_removes_car_and_rejects_hours_without_matching_ev_data():

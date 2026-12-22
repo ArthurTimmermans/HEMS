@@ -228,5 +228,9 @@ def calculate(
             f"EV target short by {result.unmet_kwh:.1f} kWh within the priced window."
         )
     snapshot = describe(result, readings, warnings)
+    # Market prices are for comparisons only, never dispatch or billing.
+    for step, price in zip(snapshot["steps"], prices, strict=True):
+        if price.spot is not None:
+            step["spot"] = round(price.spot, 8)
     snapshot["deferred_kwh"] = round(deferred, 3)
     return headline(result.steps[0]), snapshot
