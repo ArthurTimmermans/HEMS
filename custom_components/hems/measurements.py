@@ -12,7 +12,8 @@ from .forecast import entity_solar
 
 POWER = {"W": 0.001, "kW": 1.0}
 ENERGY = {"Wh": 0.001, "kWh": 1.0}
-CHARGE = {"%": 1.0, **ENERGY}
+PERCENT = {"%": 1.0}
+CHARGE = {**PERCENT, **ENERGY}
 LIMITS = {"charge_limit_sensor": "charge_kw", "discharge_limit_sensor": "discharge_kw"}
 FORECAST_INPUTS = ("forecast_sensor", "forecast_tomorrow")
 UNAVAILABLE = (STATE_UNKNOWN, STATE_UNAVAILABLE)

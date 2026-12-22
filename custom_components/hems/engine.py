@@ -7,6 +7,7 @@ from datetime import UTC, datetime, time, timedelta
 from math import ceil
 from zoneinfo import ZoneInfo
 
+from . import VEHICLES
 from .budget import BONUS_LIMIT_KWH
 from .forecast import forecast, load_profile
 from .planner import EV, Config, Plan, Slot, Step, plan
@@ -232,5 +233,10 @@ def calculate(
     for step, price in zip(snapshot["steps"], prices, strict=True):
         if price.spot is not None:
             step["spot"] = round(price.spot, 8)
+    if any(key in settings for key in VEHICLES):
+        # The card replaces the planned car or the measured load already
+        # included in today's first interval, never both.
+        snapshot["vehicle_grid_kw"] = config.grid_kw
+        snapshot["vehicle_observed_kw"] = 0 if ev else readings.ev_kw
     snapshot["deferred_kwh"] = round(deferred, 3)
     return headline(result.steps[0]), snapshot

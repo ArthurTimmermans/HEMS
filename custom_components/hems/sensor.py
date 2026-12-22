@@ -83,7 +83,7 @@ class HemsSensor(CoordinatorEntity[HemsCoordinator], SensorEntity):
     """Project one field of a common snapshot."""
 
     _attr_has_entity_name = True
-    _unrecorded_attributes = frozenset({"steps"})
+    _unrecorded_attributes = frozenset({"steps", "vehicles"})
 
     def __init__(
         self, coordinator: HemsCoordinator, description: SensorEntityDescription

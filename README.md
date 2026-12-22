@@ -8,7 +8,7 @@ HEMS plans when to use solar energy, charge or discharge a home battery, and cha
 
 ## Try the dashboard offline
 
-With Python 3.13 or 3.14 and timezone data installed, run `python -m scripts.preview` from the repository root. Open `dist/hems-preview.html` in a browser. The planner uses synthetic data for two June days, including negative import prices and a 07:00 departure. Select an interval or use the arrow keys to explore device actions. Switch to **Power** to compare solar production with household demand.
+With Python 3.13 or 3.14 and timezone data installed, run `python -m scripts.preview` from the repository root. Open `dist/hems-preview.html` in a browser. The planner uses synthetic data for two June days, including negative import prices and a 07:00 departure. Select an interval or use the arrow keys to explore device actions. Switch to **Power** to compare solar production with household demand. In **Car charging**, enter a current percentage for the second example car and try different targets to see when each car could charge.
 
 Open `dist/hems-compare.html` to try the provider calculator. Change the prices and fees, select different periods and inspect the cost breakdown. All meter readings, rates and offers in this offline example are fictional. Both previews run locally without a Home Assistant connection.
 
@@ -89,6 +89,26 @@ For a generic series, select W or kW for average power, Wh or kWh for interval e
 ```
 
 Use regular intervals of one hour or less, aligned to the hour. HEMS averages power and sums energy within each hour. Include UTC offsets to distinguish both autumn hours. Timestamps without an offset use Amsterdam time and skip ambiguous or nonexistent times. Missing future hours contribute zero solar power.
+
+#### Daily charging advice for two cars
+
+Open **Settings → Devices & services → HEMS → Reconfigure**. On the first screen expand **Car 1** or **Car 2**. Each optional profile adds a card under **Plan → Car charging**. This works with the charger in observation mode. It never sets a charge limit, wakes a vehicle, starts or stops charging, or changes the household schedule.
+
+| Profile input | What to use |
+| --- | --- |
+| Current charge | The car's battery percentage. Without a sensor, enter the current percentage directly on Plan. A reading over one hour old gets a warning. A reading over 24 hours old requires manual entry. |
+| Charge limit | An optional percentage sensor or number. Otherwise HEMS uses the profile target, initially 80%. Set it to the target you want to compare. |
+| Usable capacity | HEMS prefers a full usable capacity sensor in Wh or kWh, then a reliable estimate from charging history, then the manual profile value. Use usable capacity at 100% charge. Gross pack size and current stored energy can differ from this value. |
+| Energy added | Optional session or lifetime counter specific to this car. For a car reporting energy added to its battery, leave **Energy measured at the charger** off. Enable it for a dedicated AC meter so HEMS accounts for losses. Avoid using a shared charger's session meter to identify a car. |
+| Power and efficiency | Enter the lower of the car and charger AC ratings, and the estimated percentage of charger energy that reaches the pack. Initial assumptions are 11 kW and 90%. Any lower configured EV scheduling power limit also applies. |
+
+For example, pair Tesla Fleet's **Battery level** with **Charge energy added** and **Charge limit**. For a car without live telemetry, set a name and usable capacity. Enter its level in Plan when you want advice. **Try different levels** changes the current percentage, target or capacity only in the open card. **Reset** returns to the latest readings. No edits are sent to Home Assistant.
+
+**Learning capacity.** Once per hour HEMS checks up to 30 days of retained Recorder state changes for each selected pair. It matches readings within five minutes and uses at least three pairs spanning 15 percentage points or more per session. A large meter reset or two hours without changes separates sessions. Gaps, decreases in charge and inconsistent samples interrupt the measurement. HEMS divides the energy added to the battery by the fraction of charge gained. It uses the median of a consistent majority of at least two sessions agreeing within 10%. The card shows the source and supporting session count. Keep a manual fallback if Recorder retains only a few sessions.
+
+**Choosing a time.** Each car and day is an independent alternative starting at the same current charge. The browser finds a continuous window within published Amsterdam tariff hours, including partial hours. It prioritises reaching the target, then lowest incremental cost, then the earliest start. The estimate accounts for household demand, lost solar export income, planned solar output and home battery charging. It removes any existing EV demand from the comparison and assumes no home battery discharge while charging. Power can fall below the configured maximum to stay within the grid limit.
+
+If a full charge will not fit, the card shows the largest feasible top-up and remaining shortfall. Costs assume the car is available for that window. The two cars can have overlapping suggestions on a shared charger. Each day starts fresh and stops at midnight. The advice does not model charging taper, a departure deadline or an overnight session. Use the separate EV schedule below for a departure-based household plan.
 
 #### EV scheduling
 

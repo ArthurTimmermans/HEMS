@@ -191,32 +191,62 @@ preview.hass = demoHass;
 </script></body></html>"""
 
 
+def _inline(card, *dependencies):
+    """Keep local previews usable from file URLs without a network connection."""
+    code = (FRONTEND / card).read_text(encoding="utf-8")
+    for name in dependencies:
+        encoded = b64encode((FRONTEND / name).read_bytes()).decode("ascii")
+        code = code.replace(f"./{name}", f"data:text/javascript;base64,{encoded}")
+    return code
+
+
 def main():
-    state = json.dumps(example(), ensure_ascii=False).replace("<", "\\u003c")
+    state = example()
+    state["attributes"].update(
+        vehicle_grid_kw=Config().grid_kw,
+        vehicle_observed_kw=0,
+        vehicles=[
+            {
+                "name": "City car",
+                "soc_pct": 24,
+                "target_pct": 80,
+                "capacity_kwh": 54,
+                "source": "history",
+                "samples": 4,
+                "max_kw": 11,
+                "efficiency_pct": 90,
+            },
+            {
+                "name": "Family car",
+                "soc_pct": None,
+                "target_pct": 90,
+                "capacity_kwh": 73,
+                "source": "manual",
+                "samples": 0,
+                "max_kw": 7.4,
+                "efficiency_pct": 92,
+            },
+        ],
+    )
+    serialized = json.dumps(state, ensure_ascii=False).replace("<", "\\u003c")
     plan = _page(
         "Plan",
         "hems-managed-plan-card",
-        (FRONTEND / "hems-plan-card.js").read_text(encoding="utf-8"),
+        _inline("hems-plan-card.js", "charging-windows.mjs"),
         {"entity": "sensor.hems_plan"},
-        state,
+        serialized,
     )
-    # File URLs cannot reliably import sibling modules. Embed the real modules
-    # so a downloaded HTML file runs without Home Assistant or a web server.
-    card = (FRONTEND / "hems-comparison-card.mjs").read_text(encoding="utf-8")
-    for name in ("comparison.mjs", "comparison-history.mjs"):
-        encoded = b64encode((FRONTEND / name).read_bytes()).decode("ascii")
-        card = card.replace(f"./{name}", f"data:text/javascript;base64,{encoded}")
     comparison = _page(
         "Compare",
         "hems-comparison-card",
-        card,
+        _inline("hems-comparison-card.mjs", "comparison.mjs", "comparison-history.mjs"),
         {
             "plan": "sensor.hems_plan",
             "tax_net": 0.09,
             "export_mode": "budget",
             "demo": True,
         },
-        state,
+        serialized,
         DEMO_HISTORY,
     )
     OUT.parent.mkdir(exist_ok=True)

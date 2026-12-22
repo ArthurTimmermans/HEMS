@@ -2,7 +2,6 @@
 
 import json
 from datetime import UTC, datetime, timedelta
-from hashlib import sha256
 from types import MappingProxyType
 from unittest.mock import AsyncMock, patch
 
@@ -23,7 +22,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.json import json_bytes
 
 from custom_components.hems import dashboard as hems_dashboard
-from custom_components.hems.dashboard import CARD_FILE, CARD_URL, DASHBOARD_PATH
+from custom_components.hems.dashboard import DASHBOARD_PATH
 
 NOW = datetime(2027, 1, 1, 11, 15, tzinfo=UTC)
 STARTS = [(NOW.replace(minute=0) + timedelta(hours=i)).isoformat() for i in range(4)]
@@ -1067,7 +1066,9 @@ async def test_managed_dashboard_lifecycle(hass, mode):
     assert await board.async_get_info() == {"mode": "yaml", "views": 3}
     with pytest.raises(HomeAssistantError):
         await board.async_save({})
-    module = f"{CARD_URL}?v={sha256(CARD_FILE.read_bytes()).hexdigest()[:16]}"
+    (module,) = (url for url in modules.urls if url.endswith("/hems-plan-card.js"))
+    plan_base = module.rsplit("/", 1)[0]
+    assert plan_base.startswith("/hems-assets/")
     (comparison,) = modules.urls - {"/local/user.js", module}
     base, name = comparison.rsplit("/", 1)
     assert name == "hems-comparison-card.mjs"
@@ -1133,7 +1134,8 @@ async def test_managed_dashboard_lifecycle(hass, mode):
     routes = [r.canonical for r in hass.http.app.router.resources()]
     assert sorted(routes) == sorted(
         [
-            CARD_URL,
+            module,
+            f"{plan_base}/charging-windows.mjs",
             comparison,
             f"{base}/comparison.mjs",
             f"{base}/comparison-history.mjs",
@@ -1189,15 +1191,16 @@ async def test_manual_comparison_with_disabled_sensors(hass):
 
 
 @pytest.mark.asyncio
-async def test_comparison_dependency_changes_invalidate_all_modules(
-    hass, tmp_path, monkeypatch
+@pytest.mark.parametrize("bundle", ["COMPARISON_FILES", "PLAN_FILES"])
+async def test_dependency_changes_invalidate_all_modules(
+    hass, tmp_path, monkeypatch, bundle
 ):
-    """Version the entry point and both relative imports on any file change."""
+    """Version the entry point and all relative imports on any file change."""
     _frontend(hass)
-    files = tuple(tmp_path / path.name for path in hems_dashboard.COMPARISON_FILES)
+    files = tuple(tmp_path / path.name for path in getattr(hems_dashboard, bundle))
     for path in files:
         path.write_text("export default 0")
-    monkeypatch.setattr(hems_dashboard, "COMPARISON_FILES", files)
+    monkeypatch.setattr(hems_dashboard, bundle, files)
     modules = hass.data[frontend.DATA_EXTRA_MODULE_URL]
     prices = {"import_sensor": "sensor.rates", "export_mode": "paired"}
     entry = await _configure(hass, prices)
@@ -1207,13 +1210,15 @@ async def test_comparison_dependency_changes_invalidate_all_modules(
         if index:
             files[index - 1].write_text("export default 1")
             await _configure(hass, prices, reconfigure=entry)
-        (url,) = (url for url in modules.urls if url.endswith(".mjs"))
+        (url,) = (url for url in modules.urls if url.endswith(files[0].name))
         base = url.rsplit("/", 1)[0]
         assert base not in bases
         bases.add(base)
         routes = {route.canonical for route in hass.http.app.router.resources()}
         assert {f"{base}/{file.name}" for file in files} <= routes
-        assert modules.urls == {url} | {m for m in original if not m.endswith(".mjs")}
+        assert modules.urls == {url} | {
+            m for m in original if not m.endswith(files[0].name)
+        }
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 

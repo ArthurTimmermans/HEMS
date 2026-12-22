@@ -1,5 +1,6 @@
 """Configure household measurements separately from equipment and rates."""
 
+from math import inf, isfinite
 from typing import Any
 
 import probatio as vol
@@ -21,12 +22,13 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.util import dt as dt_util
 
-from . import CONFIG_MINOR_VERSION, DOMAIN
+from . import CONFIG_MINOR_VERSION, DOMAIN, VEHICLES
 from .measurements import (
     CHARGE,
     ENERGY,
     FORECAST_INPUTS,
     LIMITS,
+    PERCENT,
     POWER,
     UNAVAILABLE,
     available,
@@ -37,8 +39,24 @@ from .measurements import (
 from .planner import Config
 from .prices import PRICE_INPUTS, entity_prices, read_series
 
+
+def number(
+    unit: str, high: float, low: float = 0, step: float | str = 0.01
+) -> NumberSelector:
+    return NumberSelector(
+        {
+            "min": low,
+            "max": high,
+            "step": step,
+            "unit_of_measurement": unit,
+            "mode": "box",
+        }
+    )
+
+
+NUMERIC_DOMAINS = ["sensor", "number", "input_number"]
 SENSOR = EntitySelector({"filter": {"domain": "sensor"}})
-NUMERIC = EntitySelector({"filter": {"domain": ["sensor", "number", "input_number"]}})
+NUMERIC = EntitySelector({"filter": {"domain": NUMERIC_DOMAINS}})
 DASHBOARD_SENSORS = {
     "grid_power_sensor": (POWER, "invalid_power"),
     "battery_charge_sensor": (POWER, "invalid_power"),
@@ -46,6 +64,26 @@ DASHBOARD_SENSORS = {
     "stored_energy_sensor": (ENERGY, "invalid_energy"),
     "solar_tomorrow_sensor": (ENERGY, "invalid_energy"),
 }
+VEHICLE_SENSORS = {
+    "soc_sensor": (PERCENT, 0, 100, "invalid_vehicle_pct"),
+    "target_sensor": (PERCENT, 0, 100, "invalid_vehicle_pct"),
+    "capacity_sensor": (ENERGY, 5, 200, "invalid_vehicle_capacity"),
+    "energy_sensor": (ENERGY, 0, inf, "invalid_vehicle_energy"),
+}
+VEHICLE = vol.Schema(
+    {
+        vol.Optional("name"): TextSelector(),
+        vol.Optional("soc_sensor"): NUMERIC,
+        vol.Optional("target_sensor"): NUMERIC,
+        vol.Required("target_pct", default=80): number("%", 100, step=1),
+        vol.Optional("capacity_sensor"): SENSOR,
+        vol.Optional("capacity_kwh"): number("kWh", 200, 5),
+        vol.Optional("energy_sensor"): SENSOR,
+        vol.Required("energy_at_wall", default=False): BooleanSelector(),
+        vol.Required("efficiency_pct", default=90): number("%", 100, 50, step=1),
+        vol.Required("max_kw", default=11): number("kW", 43, 0.1),
+    }
+)
 SOURCES = vol.Schema(
     {
         vol.Required("load_sensor"): SENSOR,
@@ -81,6 +119,10 @@ SOURCES = vol.Schema(
             vol.Schema({vol.Optional(key): SENSOR for key in DASHBOARD_SENSORS}),
             {"collapsed": True},
         ),
+        **{
+            vol.Optional(key, default={}): section(VEHICLE, {"collapsed": True})
+            for key in VEHICLES
+        },
     }
 )
 FORECAST = {
@@ -112,20 +154,6 @@ MEASUREMENTS = {
     **DASHBOARD_SENSORS,
     **{key: (POWER, "invalid_power") for key in LIMITS},
 }
-
-
-def number(
-    unit: str, high: float, low: float = 0, step: float | str = 0.01
-) -> NumberSelector:
-    return NumberSelector(
-        {
-            "min": low,
-            "max": high,
-            "step": step,
-            "unit_of_measurement": unit,
-            "mode": "box",
-        }
-    )
 
 
 DEFAULTS = Config()
@@ -228,6 +256,30 @@ class HemsConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(self, user_input=None) -> ConfigFlowResult:
         return await self.async_step_user(user_input)
 
+    def _vehicle_error(self, profile: dict) -> str | None:
+        """Check readings when available, allowing sleeping vehicles at setup."""
+        if "energy_sensor" in profile and "soc_sensor" not in profile:
+            return "missing_vehicle_soc"
+        for key in ("target_pct", "capacity_kwh", "efficiency_pct", "max_kw"):
+            if key in profile and not isfinite(profile[key]):
+                return "invalid_vehicle_number"
+        for key, (units, low, high, error) in VEHICLE_SENSORS.items():
+            if key not in profile:
+                continue
+            entity_id = profile[key]
+            domains = NUMERIC_DOMAINS if units is PERCENT else ("sensor",)
+            if entity_id.partition(".")[0] not in domains:
+                return error
+            state = self.hass.states.get(entity_id)
+            if not available(state):
+                continue
+            try:
+                if not low <= reading(state, key, units) <= high:
+                    return error
+            except ValueError:
+                return error
+        return None
+
     def _measurement_errors(self, data: dict) -> dict[str, str]:
         """Validate units directly, including sensors without a device class."""
         # Include earlier selections in duplicate checks, but only validate
@@ -235,6 +287,18 @@ class HemsConfigFlow(ConfigFlow, domain=DOMAIN):
         selected = self.settings | data
         ids = []
         errors = {}
+        names = set()
+        for key in VEHICLES:
+            if key not in selected:
+                continue
+            profile = selected[key]
+            if name := profile.get("name"):
+                if name.casefold() in names:
+                    return {"base": "duplicate_vehicle"}
+                names.add(name.casefold())
+            ids.extend(profile[k] for k in VEHICLE_SENSORS if k in profile)
+            if key in data and (error := self._vehicle_error(profile)):
+                errors[key] = error
         for key in (*MEASUREMENTS, "ev_mode"):
             if key not in selected:
                 continue
@@ -282,6 +346,14 @@ class HemsConfigFlow(ConfigFlow, domain=DOMAIN):
             return self._form("user", SOURCES, {"base": "missing_ev"}, user_input)
         measurements = dict(user_input)
         measurements.update(measurements.pop("dashboard", {}))
+        for key in VEHICLES:
+            # Default limits alone do not create a vehicle. Rebuild the profiles
+            # from the submitted form so cleared selections stay removed.
+            profile = dict(measurements.pop(key, {}))
+            if name := profile.pop("name", "").strip():
+                profile["name"] = name
+            if profile.keys() & {"name", "capacity_kwh", *VEHICLE_SENSORS}:
+                measurements[key] = profile
         if errors := self._measurement_errors(measurements):
             return self._form("user", SOURCES, errors, user_input)
         self.settings = measurements

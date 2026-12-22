@@ -16,7 +16,7 @@ def test_bundled_cards(tmp_path, monkeypatch):
     compare = "hems-comparison-card.mjs"
     dependencies = ("comparison.mjs", "comparison-history.mjs")
     with ZipFile(next(tmp_path.glob("HEMS-*.zip"))) as archive:
-        for name in (plan, compare, *dependencies):
+        for name in (plan, "charging-windows.mjs", compare, *dependencies):
             path = f"custom_components/hems/frontend/{name}"
             assert archive.read(path) == (package.ROOT / path).read_bytes()
         assert all(
@@ -24,7 +24,14 @@ def test_bundled_cards(tmp_path, monkeypatch):
         )
 
     plan_html = preview.OUT.read_bytes()
-    assert (preview.FRONTEND / plan).read_bytes() in plan_html
+    windows = b"data:text/javascript;base64," + b64encode(
+        (preview.FRONTEND / "charging-windows.mjs").read_bytes()
+    )
+    assert windows in plan_html
+    assert (preview.FRONTEND / plan).read_bytes() in plan_html.replace(
+        windows, b"./charging-windows.mjs"
+    )
+    assert b'"vehicles": [' in plan_html
     assert b"<hems-managed-plan-card>" in plan_html
     assert b"demoHistory" not in plan_html
 

@@ -15,20 +15,19 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.json import cached_json_fragment, json_fragment
-from homeassistant.helpers.singleton import singleton
 from homeassistant.util.hass_dict import HassKey
 
 from . import DOMAIN
 from .measurements import ENERGY
 
 CARD_FILE = Path(__file__).parent / "frontend" / "hems-plan-card.js"
-CARD_URL = "/hems-assets/hems-plan-card.js"
+PLAN_FILES = (CARD_FILE, CARD_FILE.with_name("charging-windows.mjs"))
 COMPARISON_FILES = (
     CARD_FILE.with_name("hems-comparison-card.mjs"),
     CARD_FILE.with_name("comparison.mjs"),
     CARD_FILE.with_name("comparison-history.mjs"),
 )
-_COMPARISON_ROUTES = HassKey[set[str]]("hems_comparison_routes")
+_MODULE_ROUTES = HassKey[set[str]]("hems_module_routes")
 DASHBOARD_PATH = "hems-energy"
 ICON = "mdi:home-lightning-bolt"
 SERIES_COLORS = {
@@ -40,44 +39,34 @@ SERIES_COLORS = {
 }
 
 
-@singleton(HassKey[str]("hems_card_url"), async_=True)
-async def _async_serve_card(hass: HomeAssistant) -> str:
-    """HA's HTTP router lives across entry reloads. Register only the JS file."""
-    content = await hass.async_add_executor_job(CARD_FILE.read_bytes)
-    await hass.http.async_register_static_paths(
-        [StaticPathConfig(CARD_URL, str(CARD_FILE), True)]
-    )
-    return f"{CARD_URL}?v={sha256(content).hexdigest()[:16]}"
-
-
-def _comparison_base() -> str:
+def _module_base(files: tuple[Path, ...]) -> str:
     """Version the entire module graph so relative imports share the cache key."""
     digest = sha256()
-    for path in COMPARISON_FILES:
+    for path in files:
         digest.update(path.name.encode())
         digest.update(sha256(path.read_bytes()).digest())
     return f"/hems-assets/{digest.hexdigest()[:16]}"
 
 
-async def _async_serve_comparison(hass: HomeAssistant) -> str:
+async def _async_serve_card(hass: HomeAssistant, files: tuple[Path, ...]) -> str:
     """Serve only these modules, reusing existing routes across entry reloads."""
-    base = await hass.async_add_executor_job(_comparison_base)
-    registered = hass.data.setdefault(_COMPARISON_ROUTES, set())
+    base = await hass.async_add_executor_job(_module_base, files)
+    registered = hass.data.setdefault(_MODULE_ROUTES, set())
     if base not in registered:
         await hass.http.async_register_static_paths(
-            [
-                StaticPathConfig(f"{base}/{path.name}", str(path), True)
-                for path in COMPARISON_FILES
-            ]
+            [StaticPathConfig(f"{base}/{path.name}", str(path), True) for path in files]
         )
         registered.add(base)
-    return f"{base}/{COMPARISON_FILES[0].name}"
+    return f"{base}/{files[0].name}"
 
 
 async def async_setup_dashboard(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Install a sidebar panel without writing to user dashboards or resources."""
     dashboards = hass.data[lovelace.LOVELACE_DATA].dashboards
-    modules = (await _async_serve_card(hass), await _async_serve_comparison(hass))
+    modules = (
+        await _async_serve_card(hass, PLAN_FILES),
+        await _async_serve_card(hass, COMPARISON_FILES),
+    )
     path = DASHBOARD_PATH
     suffix = 1
     while path in dashboards or frontend.async_panel_exists(hass, path):

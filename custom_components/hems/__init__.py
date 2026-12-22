@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
 DOMAIN = "hems"
+VEHICLES = ("vehicle_1", "vehicle_2")
 CONFIG_MINOR_VERSION = 3
 PLATFORMS = ["sensor"]
 _LOGGER = logging.getLogger(__name__)

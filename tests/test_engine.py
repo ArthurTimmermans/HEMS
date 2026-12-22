@@ -168,3 +168,14 @@ def test_preview_is_an_actual_two_day_simulation():
     assert all(s["battery_kw"] >= 0 for s in data["steps"] if s["ev_kw"])
     assert data["steps"][-1]["soc_pct"] == data["soc_pct"]
     json.dumps(data, allow_nan=False)
+
+
+@pytest.mark.parametrize("connected", [True, False])
+def test_vehicle_advice_never_changes_schedule_or_double_counts_ev(connected):
+    readings = replace(READINGS, load_kw=1.5, ev_kw=1.0, connected=connected)
+    args = (NOW, rates(), readings, HISTORY, {})
+    original = calculate(SETTINGS, *args, [])
+    title, data = calculate(SETTINGS | {"vehicle_2": {"max_kw": 7}}, *args, [])
+    assert data.pop("vehicle_grid_kw") == 3
+    assert data.pop("vehicle_observed_kw") == (0 if connected else 1.0)
+    assert (title, data) == original
