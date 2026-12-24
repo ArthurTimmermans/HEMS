@@ -11,6 +11,7 @@ const zonedClock = local({ hour: "2-digit", minute: "2-digit", timeZoneName: "sh
 const endTime = (step) => Math.round(Date.parse(step.start) / 60000 + step.hours * 60) * 60000;
 const amount = (n, digits) => (Math.abs(n) < 0.5 * 10 ** -digits ? 0 : n).toFixed(digits);
 const eur = (n, digits = 2) => amount(n, digits).replace(/^(-?)/, "$1€").replace("-", "−");
+const tiny = (n) => n !== 0 && Math.abs(n) < .01;
 const power = (n) => `${amount(Math.abs(n), 2)} kW`;
 
 const paths = {
@@ -80,6 +81,20 @@ const css = `
   }
   .metric small {font-size: .5em; font-weight:520; letter-spacing:0; color:var(--sub)}
   #savings {color:var(--accent)}
+  #savings.loss {color:var(--alert)}
+  #breakdown {margin:-14px 0 16px; font-size:13px}
+  #breakdown summary {
+    width:fit-content; color:var(--accent); font-weight:550; padding:7px 0; cursor:pointer;
+  }
+  #breakdown summary:focus-visible {outline:3px solid var(--secondary); border-radius:6px}
+  .calculation {
+    display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));
+    gap:var(--gap); background:var(--tint); padding:16px; margin-top:5px; border-radius:14px;
+  }
+  .calculation dl {display:grid; grid-template-columns:1fr auto; gap:6px 12px; margin:0}
+  .calculation dd {margin:0; text-align:right; font-weight:550}
+  .calculation .subtotal {border-top:1px solid var(--edge); padding-top:6px; font-weight:650}
+  .calculation p {margin-top:10px}
   .layout {
     display:grid; grid-template-columns:minmax(0,1fr) clamp(302px,31%,360px);
     gap:var(--gap); border-top:1px solid var(--edge); padding-top:var(--gap);
@@ -262,6 +277,33 @@ template.innerHTML = `
       <div class="metric">Solar forecast<strong><span id="solar"></span> <small>kWh</small></strong></div>
       <div class="metric">Home demand<strong><span id="load"></span> <small>kWh</small></strong></div>
     </div>
+    <details id="breakdown" hidden>
+      <summary>How savings are calculated</summary>
+      <div class="calculation">
+        <div>
+          <dl>
+            <dt>Baseline cost</dt><dd id="baseline"></dd>
+            <dt>Planned grid cost</dt><dd id="grid-cost"></dd>
+            <dt id="adjustment-label">Stored energy adjustment</dt><dd id="adjustment"></dd>
+            <dt class="subtotal">Gross savings</dt><dd class="subtotal" id="gross"></dd>
+            <dt id="wear-label">Battery wear</dt><dd id="wear"></dd>
+            <dt class="subtotal">Net savings</dt><dd class="subtotal" id="net"></dd>
+          </dl>
+          <p class="sub" id="baseline-note"></p>
+        </div>
+        <div>
+          <dl>
+            <dt>EV timing savings</dt><dd id="ev-saving"></dd>
+            <dt>Solar storage savings</dt><dd id="solar-saving"></dd>
+            <dt class="subtotal">Battery input</dt><dd class="subtotal" id="charge-kwh"></dd>
+            <dt>From surplus solar</dt><dd id="solar-kwh"></dd>
+            <dt>Battery output</dt><dd id="discharge-kwh"></dd>
+            <dt>Round-trip efficiency</dt><dd id="round-trip"></dd>
+          </dl>
+          <p class="sub" id="source-note"></p>
+        </div>
+      </div>
+    </details>
     <div class="layout">
       <section>
         <div class="row"><h3>Hourly outlook</h3>
@@ -657,7 +699,7 @@ class HemsPlanCard extends HTMLElement {
     const last = endTime(a.steps.at(-1));
     this.text("range", `${day(first)}, ${clock(first)} – ${day(last)}, ${clock(last)}`);
     this.text("updated", `Updated ${clock(Date.parse(a.updated))}`);
-    this.text("savings", eur(a.baseline - a.cost));
+    this.showSavings(a);
     this.text("cost", eur(a.cost));
     for (const key of ["solar", "load"]) {
       this.text(
@@ -681,18 +723,59 @@ class HemsPlanCard extends HTMLElement {
       this.$("#vehicles").replaceChildren(...this.vehiclePanels.map((view) => view.panel));
     }
     this.vehiclePanels.forEach((view, i) => view.update(cars[i], a));
-    const evBaseline = a.steps.some((step) => step.ev_kw > 0)
-      ? " and charges the same EV energy as early as possible"
-      : "";
     this.text(
       "details",
-      `Read-only forecast. The ${eur(a.baseline)} baseline keeps the battery idle${evBaseline}. Plan cost includes battery wear${a.terminal_adjustment ? " and the change in stored energy" : ""}.`,
+      "Read-only forecast. Projected savings include battery losses and wear. Forecasts overlap on refresh, so adding them together would double-count savings.",
     );
 
     // Time-proportional widths keep the first partial hour honest.
     this.bounds = a.steps.map((s) => ((Date.parse(s.start) - first) * 100) / (last - first));
     this.bounds.push(100);
     this.draw(this.showPower);
+  }
+
+  showSavings(a) {
+    const s = a.savings;
+    const net = s?.net ?? +amount(a.baseline - a.cost, 5);
+    this.text("savings", eur(net, tiny(net) ? 5 : 2));
+    this.$("#savings").classList.toggle("loss", net < 0);
+    this.$("#breakdown").hidden = !s;
+    if (!s) return;
+    // Keep fine precision throughout a close comparison so the ledger adds up.
+    const adjustment = a.terminal_adjustment || 0;
+    const grid = a.cost - s.wear - adjustment;
+    const cents = (n) => Math.round(+amount(n, 2) * 100);
+    const precise = [net, s.gross, s.wear, adjustment].some(tiny) ||
+      cents(a.baseline) - cents(grid) - cents(adjustment) !== cents(s.gross) ||
+      cents(s.gross) - cents(s.wear) !== cents(net);
+    const money = (n) => eur(n, precise || tiny(n) ? 5 : 2);
+    this.text("baseline", money(a.baseline));
+    this.text("grid-cost", money(grid));
+    this.$("#adjustment-label").hidden = this.$("#adjustment").hidden = !adjustment;
+    this.text("adjustment", money(adjustment));
+    this.text("gross", money(s.gross));
+    this.text("wear-label", `Battery wear · ${+amount(s.wear_per_kwh * 100, 3)} ct/kWh discharged`);
+    this.text("wear", money(-s.wear));
+    this.text("net", money(net));
+    const scheduled = known(s.ev);
+    const early = scheduled ? " and charges the same EV energy as early as possible" : "";
+    const storage = adjustment ? " Gross savings also account for the change in stored energy." : "";
+    this.text("baseline-note",
+      `The baseline keeps the battery idle${early}. Gross savings are the difference in grid costs, including export income.${storage}`);
+    this.text("ev-saving", scheduled ? money(s.ev) : this.charger === "observe" ? "Observe only" : "No EV plan");
+    this.text("solar-saving", known(s.solar) ? money(s.solar) : "Unavailable");
+    const energy = (n) => `${tiny(n) ? "<0.01" : amount(n, 2)} kWh`;
+    this.text("charge-kwh", energy(s.charge_kwh));
+    this.text("solar-kwh", energy(s.solar_kwh));
+    this.text("discharge-kwh", energy(s.discharge_kwh));
+    this.text("round-trip", pct(100 * s.efficiency));
+    const ev = scheduled
+      ? "EV savings compare charging times with the home battery idle."
+      : "Charging suggestions for individual cars are separate from this total.";
+    const solar = known(s.solar)
+      ? "Solar savings show the extra benefit of storing surplus solar at the same final charge."
+      : "A plan without solar storage could not reach the same battery end level.";
+    this.text("source-note", `${ev} ${solar}`);
   }
 
   draw(showPower) {

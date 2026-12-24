@@ -27,6 +27,13 @@ COMPARISON_FILES = (
     CARD_FILE.with_name("comparison.mjs"),
     CARD_FILE.with_name("comparison-history.mjs"),
 )
+SAVINGS_FILES = (
+    CARD_FILE.with_name("hems-savings-card.mjs"),
+    CARD_FILE.with_name("savings-history.mjs"),
+    CARD_FILE.with_name("comparison-history.mjs"),
+    CARD_FILE.with_name("savings-dispatch.mjs"),
+    CARD_FILE.with_name("savings.mjs"),
+)
 _MODULE_ROUTES = HassKey[set[str]]("hems_module_routes")
 DASHBOARD_PATH = "hems-energy"
 ICON = "mdi:home-lightning-bolt"
@@ -66,6 +73,7 @@ async def async_setup_dashboard(hass: HomeAssistant, entry: ConfigEntry) -> None
     modules = (
         await _async_serve_card(hass, PLAN_FILES),
         await _async_serve_card(hass, COMPARISON_FILES),
+        await _async_serve_card(hass, SAVINGS_FILES),
     )
     path = DASHBOARD_PATH
     suffix = 1
@@ -151,7 +159,7 @@ class HemsDashboard(LovelaceConfig):
         self._config_updated()
 
     async def async_get_info(self) -> dict[str, Any]:
-        return {"mode": self.mode, "views": 3}
+        return {"mode": self.mode, "views": 4}
 
     async def async_json(self, force: bool) -> json_fragment:
         return cached_json_fragment(await self.async_load(force))
@@ -205,6 +213,35 @@ class HemsDashboard(LovelaceConfig):
             "export_mode": mode,
             "tax_net": tax if type(tax) in (int, float) and isfinite(tax) else None,
         }
+        # Only pass the measurements and physical limits needed for replay.
+        data = self.entry.data
+        savings = {
+            "type": "custom:hems-savings-card",
+            "buy": comparison["buy"],
+            "sell": comparison["sell"],
+            **{
+                key: data[key]
+                for key in (
+                    "load_sensor",
+                    "solar_sensor",
+                    "solar_inverted",
+                    "soc_sensor",
+                    "ev_power",
+                    "ev_max_kw",
+                    "battery_charge_sensor",
+                    "battery_discharge_sensor",
+                    "capacity_kwh",
+                    "reserve_pct",
+                    "charge_kw",
+                    "discharge_kw",
+                    "grid_kw",
+                    "efficiency",
+                    "wear_per_kwh",
+                    "curtail",
+                )
+                if key in data
+            },
+        }
         sections = self._live_sections()
         return {
             "title": "HEMS",
@@ -218,6 +255,7 @@ class HemsDashboard(LovelaceConfig):
                     "sections": sections,
                 },
                 _card_view("Compare", "compare", comparison),
+                _card_view("Savings", "savings", savings),
             ],
         }
 

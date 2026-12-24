@@ -14,9 +14,22 @@ def test_bundled_cards(tmp_path, monkeypatch):
 
     plan = "hems-plan-card.js"
     compare = "hems-comparison-card.mjs"
+    savings = "hems-savings-card.mjs"
     dependencies = ("comparison.mjs", "comparison-history.mjs")
+    nested = {
+        "savings.mjs": "savings-dispatch.mjs",
+        "savings-history.mjs": "comparison-history.mjs",
+    }
     with ZipFile(next(tmp_path.glob("HEMS-*.zip"))) as archive:
-        for name in (plan, "charging-windows.mjs", compare, *dependencies):
+        for name in (
+            plan,
+            "charging-windows.mjs",
+            compare,
+            *dependencies,
+            savings,
+            *nested,
+            *nested.values(),
+        ):
             path = f"custom_components/hems/frontend/{name}"
             assert archive.read(path) == (package.ROOT / path).read_bytes()
         assert all(
@@ -49,3 +62,22 @@ def test_bundled_cards(tmp_path, monkeypatch):
         assert embedded in compare_html
         compare_html = compare_html.replace(embedded, original)
     assert (preview.FRONTEND / compare).read_bytes() in compare_html
+
+    savings_html = (tmp_path / "hems-savings.html").read_bytes()
+    assert b"<hems-savings-card>" in savings_html
+    assert b"demoSavings" in savings_html
+    assert b'"demo": true' in savings_html
+    assert b'"ev_power": "sensor.charger"' in savings_html
+    # A relative import inside a data URL cannot resolve on a file:// page.
+    # Verify both levels against the exact runtime modules.
+    for module, leaf in nested.items():
+        leaf_url = b"data:text/javascript;base64," + b64encode(
+            (preview.FRONTEND / leaf).read_bytes()
+        )
+        source = (preview.FRONTEND / module).read_bytes()
+        inlined = source.replace(f"./{leaf}".encode(), leaf_url)
+        assert leaf_url in inlined
+        url = b"data:text/javascript;base64," + b64encode(inlined)
+        assert url in savings_html
+        savings_html = savings_html.replace(url, f"./{module}".encode())
+    assert (preview.FRONTEND / savings).read_bytes() in savings_html

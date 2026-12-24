@@ -22,7 +22,15 @@ function midnight(date) {
   return date - localParts(date).hour * HOUR;
 }
 
-async function gridMeters(hass) {
+export function completedWindow(days, now) {
+  if (![7, 30, 365].includes(days)) throw new RangeError("Choose 7, 30 or 365 completed days.");
+  const { year, month, day } = localParts(now);
+  const start = midnight(Date.UTC(year, month - 1, day - days));
+  const end = midnight(Date.UTC(year, month - 1, day));
+  return { start, end, expectedHours: (end - start) / HOUR };
+}
+
+export async function gridMeters(hass) {
   const setup = "Configure separate grid import and export energy meters in Home Assistant Energy.";
   let prefs;
   try {
@@ -49,7 +57,7 @@ async function gridMeters(hass) {
   return { imports, exports, all };
 }
 
-function meterSeries(rows) {
+export function meterSeries(rows) {
   const byTime = new Map();
   for (const row of rows ?? []) {
     byTime.set(row.start, byTime.has(row.start) ? null : row);
@@ -57,7 +65,7 @@ function meterSeries(rows) {
   return byTime;
 }
 
-function total(meters, time) {
+export function total(meters, time) {
   let kwh = 0;
   for (const meter of meters) {
     const current = meter.get(time);
@@ -72,7 +80,7 @@ function total(meters, time) {
   return kwh;
 }
 
-function hourlyRates(states, start, end) {
+function hourlyRates(states, start, end, carry, maxAge) {
   const rates = new Map();
   if (!states?.length || states.some((s) => !Number.isFinite(s.lu))) return rates;
   // Compressed history uses seconds. Recorder statistics use milliseconds.
@@ -86,16 +94,23 @@ function hourlyRates(states, start, end) {
     // HEMS refreshes just after the boundary. An unchanged sensor remains
     // valid until another event, including an explicit unavailable state.
     while (updates[next]?.time <= hour + RATE_GRACE) next++;
-    const price = updates[next - 1]?.price;
+    const update = updates[next - 1];
     // A later change or outage means we cannot price the whole hour.
-    if (Number.isFinite(price) && (next === updates.length || updates[next].time >= hour + HOUR)) {
-      rates.set(hour, price);
+    if (updates[next]?.time < hour + HOUR || (update && !Number.isFinite(update.price))) {
+      // An explicit gap overrides even a partially populated hourly mean.
+      if (carry) rates.set(hour, null);
+    } else if (update && carry && update.time < hour) {
+      // Replays prefer a known hourly mean over a carried price. Store the
+      // latter separately, with a bound on how long it may cover silent gaps.
+      if (hour - Math.floor(update.time / HOUR) * HOUR < maxAge) carry.set(hour, update.price);
+    } else if (update) {
+      rates.set(hour, update.price);
     }
   }
   return rates;
 }
 
-async function readRates(hass, { buy, sell, spot } = {}, start, end) {
+export async function readRates(hass, { buy, sell, spot } = {}, start, end, maxAge = 0) {
   const ids = [buy, sell, spot].filter((id) => /^sensor\.[a-z0-9_]+$/.test(id));
   if (!ids.length) return {};
   let history;
@@ -103,8 +118,9 @@ async function readRates(hass, { buy, sell, spot } = {}, start, end) {
     history = await hass.callWS({
       type: "history/history_during_period",
       // History queries use strict < and > for the prior state and changes.
-      // Include a price update stamped at exactly midnight.
-      start_time: new Date(start - 1).toISOString(),
+      // Include midnight changes. For bounded replays, look back far enough
+      // to avoid treating an old initial state as a fresh price change.
+      start_time: new Date(start - maxAge - 1).toISOString(),
       end_time: new Date(end).toISOString(),
       entity_ids: [...new Set(ids)],
       include_start_time_state: true,
@@ -116,18 +132,17 @@ async function readRates(hass, { buy, sell, spot } = {}, start, end) {
     // History is optional, even when long-term meter statistics are available.
     return {};
   }
+  const carried = maxAge ? { buy: new Map(), sell: new Map() } : {};
   return {
-    buy: hourlyRates(history[buy], start, end),
-    sell: hourlyRates(history[sell], start, end),
+    buy: hourlyRates(history[buy], start, end, carried.buy, maxAge),
+    sell: hourlyRates(history[sell], start, end, carried.sell, maxAge),
     spot: spot !== buy && spot !== sell ? hourlyRates(history[spot], start, end) : null,
+    carried,
   };
 }
 
 export async function readGridHistory(hass, sensors, days = 7, now = Date.now()) {
-  if (![7, 30, 365].includes(days)) throw new RangeError("Choose 7, 30 or 365 completed days.");
-  const { year, month, day } = localParts(now);
-  const start = midnight(Date.UTC(year, month - 1, day - days));
-  const end = midnight(Date.UTC(year, month - 1, day));
+  const { start, end, expectedHours } = completedWindow(days, now);
   const { imports, exports, all } = await gridMeters(hass);
   const [stats, prices] = await Promise.all([
     hass.callWS({
@@ -157,5 +172,5 @@ export async function readGridHistory(hass, sensors, days = 7, now = Date.now())
       spot: prices.spot?.get(time) ?? null,
     });
   }
-  return { start, end, expectedHours: (end - start) / HOUR, rows };
+  return { start, end, expectedHours, rows };
 }

@@ -8,7 +8,7 @@ These are interval averages for a shadow plan, never instantaneous setpoints.
 from __future__ import annotations
 
 from bisect import bisect_left
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from math import ceil, isfinite, sqrt
 
@@ -24,6 +24,7 @@ class Slot:
     solar_kw: float
     load_kw: float
     discharge_blocked: bool = False
+    solar_storage: bool = True
 
 
 @dataclass(frozen=True)
@@ -181,12 +182,21 @@ def _spend(s: Slot, grid: float) -> float:
     return grid * (s.buy if grid >= 0 else s.sell) * s.hours
 
 
+def _idle_cost(s: Slot, car: float, cfg: Config) -> float:
+    """Keep the battery idle and use all PV up to the export limit."""
+    return _spend(s, max(-cfg.grid_kw, s.load_kw + car - s.solar_kw))
+
+
 def _dispatch(
     s: Slot, battery: float, car: float, cfg: Config
 ) -> tuple[float, float] | None:
     """Minimise cost over feasible PV output at fixed battery and EV power."""
     demand = s.load_kw + battery + car
     lo = max(-cfg.grid_kw, demand - s.solar_kw)
+    if not s.solar_storage and battery > 0:
+        # In the comparison run, all charging must come from the grid.
+        # A surplus must be curtailed or makes this transition infeasible.
+        lo = max(lo, battery)
     hi = min(cfg.grid_kw, demand if cfg.curtail else demand - s.solar_kw)
     if lo > hi + _EPS:
         return None
@@ -325,8 +335,7 @@ def plan(
     for s, limit in zip(slots, limits, strict=True):
         immediate = min(limit, remaining)
         remaining -= immediate
-        grid = max(-config.grid_kw, s.load_kw + immediate / s.hours - s.solar_kw)
-        baseline += _spend(s, grid)
+        baseline += _idle_cost(s, immediate / s.hours, config)
 
     steps = []
     for s in reversed(slots):
@@ -350,3 +359,67 @@ def plan(
         unmet,
         adjustment,
     )
+
+
+def _solar_savings(result: Plan, initial: float, cfg: Config) -> float | None:
+    """Re-price the best battery schedule without surplus storage.
+
+    Hold EV timing and both battery endpoints fixed. Reuse the same energy
+    levels, but omit the EV search. A forced charge can make a fair comparison
+    impossible, in which case leave this attribution unavailable.
+    """
+    slots = [step.slot for step in result.steps]
+    battery, delivered, _ = _energy_levels(slots, initial, cfg, None)
+    paths = {initial: {0.0: _Path(initial, 0.0, 0.0, None)}}
+    for step in result.steps:
+        fixed = replace(
+            step.slot,
+            load_kw=step.slot.load_kw + step.ev_kw,
+            discharge_blocked=step.slot.discharge_blocked or step.ev_kw > 0,
+            solar_storage=False,
+        )
+        try:
+            paths = _advance(fixed, paths, battery, delivered, cfg, None)
+        except ValueError:
+            return None
+    final = result.steps[-1].soc_pct / 100 * cfg.capacity_kwh
+    end = next((p[0.0] for k, p in paths.items() if abs(k - final) < _EPS), None)
+    if end is None:
+        return None
+    # Both plans have the same terminal adjustment, so it cancels.
+    return round(end.score - sum(step.cost for step in result.steps), 5)
+
+
+def savings(result: Plan, soc_pct: float, cfg: Config) -> dict[str, float | None]:
+    """Explain a plan without changing its cost or adding up overlapping plans."""
+    charge = discharge = solar = 0.0
+    for step in result.steps:
+        s = step.slot
+        charge += max(0.0, step.battery_kw) * s.hours
+        discharge += max(0.0, -step.battery_kw) * s.hours
+        surplus = step.pv_kw - s.load_kw - step.ev_kw
+        solar += max(0.0, min(step.battery_kw, surplus)) * s.hours
+
+    # Isolate the effect of timing with an idle battery on both sides.
+    ev = None
+    if any(step.ev_kw > 0 for step in result.steps):
+        shifted = sum(_idle_cost(step.slot, step.ev_kw, cfg) for step in result.steps)
+        ev = round(result.baseline - shifted, 5)
+
+    # Match the projected savings sensor, including its rounding convention.
+    net = round(round(result.baseline, 5) - round(result.cost, 5), 5)
+    wear = round(discharge * cfg.wear_per_kwh, 5)
+    return {
+        "gross": round(net + wear, 5),
+        "wear": wear,
+        "wear_per_kwh": cfg.wear_per_kwh,
+        "efficiency": cfg.efficiency,
+        "net": net,
+        "ev": ev,
+        "solar": _solar_savings(result, cfg.capacity_kwh * soc_pct / 100, cfg)
+        if solar > _EPS
+        else 0.0,
+        "solar_kwh": round(solar, 4),
+        "charge_kwh": round(charge, 4),
+        "discharge_kwh": round(discharge, 4),
+    }

@@ -1,6 +1,7 @@
-"""Build standalone Plan and Compare previews with synthetic inputs."""
+"""Build standalone Plan, Compare and Savings previews with synthetic inputs."""
 
 import json
+import re
 from base64 import b64encode
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
@@ -137,10 +138,10 @@ def example():
     return {"state": title, "attributes": data}
 
 
-# Only the standalone comparison page has a simulated history source. Vary the
-# full day of the example by season, cloud cover and an occasional EV charge.
-DEMO_HISTORY = """
-demoHass.demoHistory = (days) => {
+# All three supported windows begin and end in Dutch summer time. Derive
+# the intermediate days locally to keep 23- and 25-hour days intact.
+DEMO_DAYS = """
+function demoDays(days, sample) {
   const hour = 3600000;
   const end = Date.parse("2027-06-14T00:00:00+02:00");
   const expectedHours = 24 * days;
@@ -149,24 +150,71 @@ demoHass.demoHistory = (days) => {
   const clock = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Europe/Amsterdam", hour: "numeric", hourCycle: "h23"
   });
+  let day = days;
   const rows = Array.from({length: expectedHours}, (_, i) => {
     const time = start + i * hour;
     const h = Number(clock.format(time));
-    const day = Math.floor((expectedHours - 1 - i) / 24);
+    if (h === 0) day--;
     const season = Math.cos(2 * Math.PI * day / 365);
     const sun = (0.6 + 0.4 * season) * (0.75 + 0.25 * Math.sin(day * 2));
-    const ev = day % 3 === 0 && h < 3 ? 2.4 : 0;
-    const grid = profile[h].load_kw * (1.1 - 0.1 * season) + ev - profile[h].solar_kw * sun;
+    const home = profile[h].load_kw * (1.1 - 0.1 * season);
     const spot = profile[h].spot + 0.015 * Math.sin(day) + 0.025 * (1 - season);
+    return sample(time, day, h, home, profile[h].solar_kw * sun, spot);
+  });
+  return {start, end, expectedHours, rows, notes: []};
+}
+"""
+
+DEMO_HISTORY = (
+    DEMO_DAYS
+    + """
+demoHass.demoHistory = (days) => {
+  return demoDays(days, (time, day, h, home, solar, spot) => {
+    const ev = day % 3 === 0 && h < 3 ? 2.4 : 0;
+    const grid = home + ev - solar;
     return {
       start: time, hours: 1, importKwh: Math.max(grid, 0), exportKwh: Math.max(-grid, 0),
       buy: days === 365 ? null : (spot + 0.014 + 0.09) * 1.21,
       sell: days === 365 ? null : spot, spot: days === 365 ? null : spot,
     };
   });
-  return {start, end, expectedHours, rows};
 };
 """
+)
+
+DEMO_SAVINGS = (
+    DEMO_DAYS
+    + """
+demoHass.demoSavings = (days) => {
+  const {capacity_kwh, reserve_pct, efficiency} = demoConfig;
+  const eta = Math.sqrt(efficiency);
+  const reserve = capacity_kwh * reserve_pct / 100;
+  let stored = reserve;
+  return demoDays(days, (start, day, h, home, pv, spot) => {
+    // Alternate morning, evening and no charging, with occasional overcast days.
+    const ev = day % 4 === 0 && h >= 8 && h < 11 ? 4.8
+      : day % 8 === 6 && h >= 17 && h < 20 ? 3.6
+      : day % 8 === 2 && h >= 21 ? 3.6 : 0;
+    const load = home * (1 + 0.12 * Math.cos(day * 1.7)) + ev;
+    const solar = pv * (day % 5 === 1 ? 0.25 : 1);
+    const sell = 0.1 + (spot - 0.1) * (0.65 + 0.3 * Math.cos(day * 1.15)) + 0.02 * (1 - solar / 3.9);
+    const buy = (sell + 0.014 + 0.09) * 1.21;
+    // A simple observed solar self-consumption strategy with a conservative
+    // upper limit leaves room for the replay to improve timing and throughput.
+    const soc = 100 * stored / capacity_kwh;
+    const charge = Math.max(0, Math.min(1, solar - load, (0.65 * capacity_kwh - stored) / eta));
+    const discharge = h >= 18 && !ev
+      ? Math.max(0, Math.min(1.2, load - solar, (stored - reserve) * eta)) : 0;
+    stored = Math.max(reserve, stored + charge * eta - discharge / eta);
+    const grid = load - solar + charge - discharge;
+    return {
+      start, load, solar, ev, buy, sell, charge, discharge, soc,
+      importKwh: Math.max(grid, 0), exportKwh: Math.max(-grid, 0),
+    };
+  });
+};
+"""
+)
 
 
 def _page(title, tag, card, config, state, history=""):
@@ -184,20 +232,23 @@ def _page(title, tag, card, config, state, history=""):
 <script type="module">
 {card}
 const preview = document.querySelector("{tag}");
-preview.setConfig({json.dumps(config)});
+const demoConfig = {json.dumps(config)};
+preview.setConfig(demoConfig);
 const demoHass = {{states:{{"sensor.hems_plan":{state}}}, themes:{{darkMode:matchMedia("(prefers-color-scheme: dark)").matches}}}};
 {history}
 preview.hass = demoHass;
 </script></body></html>"""
 
 
-def _inline(card, *dependencies):
+def _inline(card):
     """Keep local previews usable from file URLs without a network connection."""
+
+    def embed(match):
+        source = _inline(match[1]).encode("utf-8")
+        return "data:text/javascript;base64," + b64encode(source).decode("ascii")
+
     code = (FRONTEND / card).read_text(encoding="utf-8")
-    for name in dependencies:
-        encoded = b64encode((FRONTEND / name).read_bytes()).decode("ascii")
-        code = code.replace(f"./{name}", f"data:text/javascript;base64,{encoded}")
-    return code
+    return re.sub(r"""(?<=["'])\./([\w.-]+\.m?js)(?=["'])""", embed, code)
 
 
 def main():
@@ -232,14 +283,14 @@ def main():
     plan = _page(
         "Plan",
         "hems-managed-plan-card",
-        _inline("hems-plan-card.js", "charging-windows.mjs"),
+        _inline("hems-plan-card.js"),
         {"entity": "sensor.hems_plan"},
         serialized,
     )
     comparison = _page(
         "Compare",
         "hems-comparison-card",
-        _inline("hems-comparison-card.mjs", "comparison.mjs", "comparison-history.mjs"),
+        _inline("hems-comparison-card.mjs"),
         {
             "plan": "sensor.hems_plan",
             "tax_net": 0.09,
@@ -249,8 +300,27 @@ def main():
         serialized,
         DEMO_HISTORY,
     )
+    savings = _page(
+        "Savings",
+        "hems-savings-card",
+        _inline("hems-savings-card.mjs"),
+        asdict(Config())
+        | {
+            "charge_kw": 2.5,
+            "discharge_kw": 1.5,
+            "ev_power": "sensor.charger",
+            "ev_max_kw": 7.4,
+            "demo": True,
+        },
+        serialized,
+        DEMO_SAVINGS,
+    )
     OUT.parent.mkdir(exist_ok=True)
-    for path, html in ((OUT, plan), (OUT.with_name("hems-compare.html"), comparison)):
+    for path, html in (
+        (OUT, plan),
+        (OUT.with_name("hems-compare.html"), comparison),
+        (OUT.with_name("hems-savings.html"), savings),
+    ):
         path.write_text(html, encoding="utf-8")
         print(path)
 

@@ -10,11 +10,13 @@ HEMS plans when to use solar energy, charge or discharge a home battery, and cha
 
 With Python 3.13 or 3.14 and timezone data installed, run `python -m scripts.preview` from the repository root. Open `dist/hems-preview.html` in a browser. The planner uses synthetic data for two June days, including negative import prices and a 07:00 departure. Select an interval or use the arrow keys to explore device actions. Switch to **Power** to compare solar production with household demand. In **Car charging**, enter a current percentage for the second example car and try different targets to see when each car could charge.
 
-Open `dist/hems-compare.html` to try the provider calculator. Change the prices and fees, select different periods and inspect the cost breakdown. All meter readings, rates and offers in this offline example are fictional. Both previews run locally without a Home Assistant connection.
+Open `dist/hems-compare.html` to try the provider calculator. Change the prices and fees, select different periods and inspect the cost breakdown. All meter readings, rates and offers in this offline example are fictional.
+
+Open `dist/hems-savings.html` to try the historical simulation with synthetic power, prices, meter readings and an example battery cost. All three previews run locally without a Home Assistant connection.
 
 ## Install
 
-Tested with Home Assistant Core 2026.12.2. The repository uses the [HACS integration layout](https://www.hacs.xyz/docs/publish/integration/). The **Verify HEMS** workflow provides an installation ZIP and two standalone HTML previews in the successful run’s **Artifacts** section. To build the ZIP locally, run `python -m scripts.package`. The ZIP contains the integration, all three dashboard views and their cards under `custom_components/hems`.
+Tested with Home Assistant Core 2026.12.2. The repository uses the [HACS integration layout](https://www.hacs.xyz/docs/publish/integration/). The **Verify HEMS** workflow provides an installation ZIP and three standalone HTML previews in the successful run’s **Artifacts** section. To build the ZIP locally, run `python -m scripts.package`. The ZIP contains the integration, all four dashboard views and their cards under `custom_components/hems`.
 
 1. Extract the installation ZIP into the Home Assistant configuration directory, or copy the complete `custom_components/hems` directory under the Home Assistant configuration directory, keeping the path `custom_components/hems/manifest.json`. Restart Home Assistant after copying the files.
 2. Set up your existing price, equipment and optional solar forecast integrations in Home Assistant. Enable Recorder statistics on household and charger power for demand forecasting.
@@ -28,11 +30,35 @@ When HEMS loads, it adds a read-only dashboard to Home Assistant. The dashboard 
 - **Plan** shows the hourly price and power charts, forecast totals, expected costs, warnings and proposed device actions. It uses the Plan sensor assigned to this HEMS entry.
 - **Live** shows the selected household meter, each inverter, battery level and the current import and export rates calculated by HEMS. It uses the original units and signs of the measurements. With Home Assistant History enabled, it includes 24-hour power graphs. The charger section appears only when EV power is configured. Both views distinguish observation from scheduling.
 - **Compare** estimates what different electricity offers would cost for the same usage. The calculator runs in your browser. Edits are temporary and cannot change HEMS, apply a tariff or control a device.
+- **Savings** replays 7, 30 or 365 completed local days. Compare what the battery appears to have saved with what a different battery and charging schedule might have saved. Temporary inputs stay in the browser.
 - **Extra dashboard readings (optional)** on the first setup or reconfiguration screen adds net grid power, measured battery charge and discharge power, stored energy and tomorrow’s total solar forecast. These readings only affect the display. HEMS can find tomorrow’s energy sensor automatically for the selected Forecast.Solar installation or use a separate tomorrow forecast sensor with a Wh or kWh state.
 
 Change devices via **Settings → Devices & services → HEMS → Reconfigure**. The dashboard follows these settings and looks up HEMS outputs in the entity registry, so another home can use different entity names. When an upstream input gets a new entity ID, select it again in HEMS. Disabling or removing HEMS removes its sidebar panel. The sensors can also run on an installation without the frontend.
 
-**Upgrading HEMS.** Update HEMS and restart Home Assistant. The dashboard is generated from the installed version and the browser gets a new card URL whenever its contents change. Refresh an already open tab if it still shows the previous version. HEMS leaves existing dashboards, files and resources alone. If a dashboard already has the title HEMS, the new sidebar entry is **HEMS (managed)**. Its normal paths are `/hems-energy/plan`, `/hems-energy/live` and `/hems-energy/compare`. If that dashboard address is taken, HEMS chooses a free numbered suffix.
+**Upgrading HEMS.** Update HEMS and restart Home Assistant. The dashboard is generated from the installed version and the browser gets a new card URL whenever its contents change. Refresh an already open tab if it still shows the previous version. HEMS leaves existing dashboards, files and resources alone. If a dashboard already has the title HEMS, the new sidebar entry is **HEMS (managed)**. Its normal paths are `/hems-energy/plan`, `/hems-energy/live`, `/hems-energy/compare` and `/hems-energy/savings`. If that dashboard address is taken, HEMS chooses a free numbered suffix.
+
+### Replay historical savings
+
+Open **HEMS → Savings** and choose **7 days**, **30 days** or **365 days**. Each period ends at midnight today in Europe/Amsterdam. Select a bar or use the arrow keys to inspect a day or month. The refresh button reads the latest completed days. Use **Simulation settings** to try another battery efficiency or limit how long a car can stay connected. Choose **Run simulation** to recalculate without fetching the same history again.
+
+| Figure | How to read it |
+| --- | --- |
+| Gross savings | Idle-battery cost at recorded charging times minus simulated grid cost. Both include import costs and export income. The simulated power flows already include conversion losses. |
+| Simulated net | Gross savings less the configured wear cost per kWh supplied by the battery. |
+| EV charging savings | Benefit of delaying recorded charging with the battery idle. The same charging profile must fit before a gap, the next session or midnight. The default allows up to four additional hours plugged in. Choose **Keep charging times** to remove that assumption. |
+| Battery savings | Simulated net less the benefit of shifting EV charging and limiting solar output alone. |
+| Solar storage | The part of battery savings attributable to storing surplus PV. HEMS compares against a second battery simulation with surplus storage disabled and identical EV timing and end charge. Counting this again would overstate the total. |
+| Realised estimate | Estimated benefit of measured battery operation compared with an idle battery and unchanged household and EV demand. This is a counterfactual estimate, separate from the bill and from any effect of HEMS itself. |
+| Missed savings | Simulated net minus the realised estimate, compared only on matching hours. **Ahead of replay** means the observed battery did better. |
+| Period ROI and payback | Enter the installed cost to see battery-only savings as a percentage of that cost and simple payback in years. EV timing and solar curtailment are excluded. Payback uses the average of complete days only. An incomplete or seasonal period can be unrepresentative. |
+
+**History and gaps.** Enable Recorder for gross home power, all inverter outputs, HEMS import and export prices, and any configured charger power. HEMS 0.6 adds long-term hourly statistics to the two price sensors. It can also use older retained price history. A recorded change at the hour boundary takes priority, followed by that hour’s mean and then a carried price under 24 hours old. An explicit outage or mid-hour rate change excludes the hour. Silent gaps may look like unchanged rates. Statistics cannot recover prices from before installation or after deletion. A 365-day request can therefore have much less than a year of coverage.
+
+**Simulation limits.** The browser reads history in monthly batches. It uses recorded solar production and household power with the benefit of hindsight, including 23- and 25-hour days. It evaluates a delayed EV schedule and the recorded schedule, then keeps the better result after optimising battery use. Each contiguous run within a day must return to its starting charge, estimated from the previous hour's mean or the reserve. Missing required inputs split the run. The replay uses the current configured battery and grid limits, without reconstructing past limit changes. It cannot infer unrecorded solar potential, actual plug-in availability or a particular car's identity from shared charger power.
+
+**Measured operation.** Select separate AC battery charge and discharge power under **Extra dashboard readings** for realised and missed estimates. A run needs both readings throughout. HEMS compares the cost of hourly net grid energy with and without those flows. It uses Home Assistant Energy import and export meters when available, otherwise household and solar power plus measured battery flows. It deducts wear and prices changes in stored energy at the mean non-negative import rate. The replacement energy equals discharged kWh divided by configured round-trip efficiency minus charged kWh. This estimate stays fixed when testing a different efficiency. Hourly averages can hide short peaks and simultaneous import and export.
+
+**Battery assumptions.** The simulation starts with the efficiency configured in HEMS. The Marstek examples use [82.5%](https://thuisbatterijgids.net/thuisbatterij/marstek-venus-e-gen-3-0/), [83%](https://www.eerlijkoverthuisbatterijen.nl/kennisbank/marstek-venus-e-3-0/) or [77% at 200 W](https://tweakers.net/reviews/15302/marstek-venus-e-30-thuisbatterij-platte-thuisbatterij-voor-klein-prijsje.html). Each scenario uses a constant cycle efficiency across the replay. A one-way inverter rating would count part of the losses twice. **Extra standby** defaults to zero. Enter watts only for an additional idle load outside your readings and efficiency. For example, 10 W over 1,000 idle hours adds 10 kWh. Return estimates price this load only in idle hours at the incremental cost of imports or lost export income. It leaves the dispatch and savings comparison unchanged.
 
 ### Compare electricity offers
 
@@ -194,7 +220,7 @@ entity: sensor.hems_plan
 
 - **Plan** gives the current recommendation. Its `steps` attribute contains the full schedule. Times include a Dutch UTC offset. The first interval covers only the rest of the current hour. The remaining intervals follow actual elapsed hours, including daylight-saving changes. The card displays estimates across the entire shown window.
 - **Import price** and **Export price** are the marginal €/kWh rates. **Planned battery power** is positive while charging. **Planned grid power** is positive while importing. **Expected solar power** is available PV before curtailment. **Planned solar power** is the proposed output.
-- **Projected savings** compares this plan with leaving the battery idle and charging the same EV energy as early as feasible. The plan includes wear and battery losses. Forecasts overlap on each refresh. Never sum them as realised savings.
+- **Projected savings** compares this plan with leaving the battery idle and charging the same EV energy as early as feasible. Expand **How savings are calculated** for gross and net savings, wear, energy stored and delivered, EV timing, incremental solar storage benefit and any change in stored energy. Sub-cent results use extra precision. Independent charging suggestions for the car profiles stay outside this figure. Forecasts overlap on each refresh. Never sum them as realised savings.
 - **Unscheduled EV energy** reports demand the plan cannot meet in the priced window. The separate `deferred_kwh` attribute shows energy provisionally left for unpriced hours before departure, limited by estimated grid headroom. Once prices arrive the planner recalculates.
 - Home Assistant Recorder can retain the decision and numeric sensor history. The integration excludes the large `steps` attribute from Recorder and emits a summary at INFO level.
 
@@ -204,7 +230,7 @@ HEMS builds a 28-day average for each local hour from Recorder's hourly means. W
 
 A bounded dynamic program jointly searches battery energy and delivered EV energy. It prioritises meeting the scheduled EV target, returning to the starting battery level and then minimising cost. If the grid constraint prevents restoring the original charge, the estimate accounts for the storage change at the average nonnegative import price including charging losses. Battery discharge is blocked during planned charging and during measured charging in the current interval. Changes to price and forecast entities, battery limits, EV request or energy, and starting or stopping a charge trigger a refresh.
 
-Power values are approximate interval averages. They do not model per-phase limits, switching delays or minimum charger current. They must not be used directly as hardware setpoints. Actual equipment control, realised savings and Viessmann heat-pump scheduling are outside this release. Heat-pump demand currently contributes to the household forecast.
+Power values are approximate interval averages. They do not model per-phase limits, switching delays or minimum charger current. They must not be used directly as hardware setpoints. Equipment control and Viessmann heat-pump scheduling are outside this release. Heat-pump demand currently contributes to the household forecast.
 
 ## Development
 
@@ -217,6 +243,7 @@ ruff format --check .
 python -m pytest -q
 node --check custom_components/hems/frontend/hems-plan-card.js
 node --check custom_components/hems/frontend/hems-comparison-card.mjs
+node --check custom_components/hems/frontend/hems-savings-card.mjs
 node --test tests/*.test.mjs
 python -m scripts.preview
 python -m scripts.package

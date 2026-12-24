@@ -69,6 +69,34 @@ def test_ev_not_requested_skips_session():
     ):
         _, data = calculate(SETTINGS, NOW, rates(), reading, HISTORY, {}, [])
         assert all(s["ev_kw"] == 0 for s in data["steps"])
+        assert data["savings"]["ev"] is None
+
+
+def test_subcent_projected_savings_keep_wear_and_conversion_losses_separate():
+    prices = [Price(NOW, 0.1, 0.02), Price(NOW + HOUR, 0.145, 0.05)]
+    _, data = calculate(
+        SETTINGS,
+        NOW,
+        prices,
+        Readings(1, 0, 50),
+        dict.fromkeys(range(24), 1),
+        {},
+        [],
+    )
+    # 0.8 kWh bought, 0.72 kWh returned, wear only on energy delivered.
+    assert data["savings"] == {
+        "charge_kwh": 0.8,
+        "discharge_kwh": 0.72,
+        "solar_kwh": 0.0,
+        "gross": 0.0244,
+        "wear": 0.0216,
+        "wear_per_kwh": 0.03,
+        "efficiency": 0.9,
+        "net": 0.0028,
+        "ev": None,
+        "solar": 0.0,
+    }
+    assert data["savings"]["net"] == round(data["baseline"] - data["cost"], 5)
 
 
 def test_prices_stop_at_gap_and_first_interval_is_partial():
@@ -167,6 +195,11 @@ def test_preview_is_an_actual_two_day_simulation():
     assert data["unmet_kwh"] == 0
     assert all(s["battery_kw"] >= 0 for s in data["steps"] if s["ev_kw"])
     assert data["steps"][-1]["soc_pct"] == data["soc_pct"]
+    savings = data["savings"]
+    assert savings["solar"] > 0
+    assert savings["solar_kwh"] < savings["charge_kwh"]
+    assert savings["ev"] == 0  # EV energy is already delivered as early as possible
+    assert savings["net"] == pytest.approx(savings["gross"] - savings["wear"])
     json.dumps(data, allow_nan=False)
 
 

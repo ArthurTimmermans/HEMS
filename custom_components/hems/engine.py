@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from . import VEHICLES
 from .budget import BONUS_LIMIT_KWH
 from .forecast import forecast, load_profile
-from .planner import EV, Config, Plan, Slot, Step, plan
+from .planner import EV, Config, Plan, Slot, Step, plan, savings
 from .prices import Price
 
 NL = ZoneInfo("Europe/Amsterdam")
@@ -229,6 +229,7 @@ def calculate(
             f"EV target short by {result.unmet_kwh:.1f} kWh within the priced window."
         )
     snapshot = describe(result, readings, warnings)
+    snapshot["savings"] = savings(result, readings.soc_pct, config)
     # Market prices are for comparisons only, never dispatch or billing.
     for step, price in zip(snapshot["steps"], prices, strict=True):
         if price.spot is not None:

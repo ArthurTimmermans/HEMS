@@ -6,7 +6,7 @@ from math import sqrt
 from unittest import TestCase
 from zoneinfo import ZoneInfo
 
-from custom_components.hems.planner import EV, Config, Slot, plan
+from custom_components.hems.planner import EV, Config, Slot, plan, savings
 
 START = datetime(2027, 1, 1, tzinfo=UTC)
 HOUR = timedelta(hours=1)
@@ -60,6 +60,38 @@ class PlannerTest(TestCase):
         self.assertEqual([x.ev_kw for x in outcome.steps], [0, 2])
         self.assertAlmostEqual(outcome.cost, 0.1)
         self.assertAlmostEqual(outcome.baseline, 3 * 0.1 - 2 * 0.02)
+        details = savings(outcome, 50, Config())
+        self.assertEqual(details["ev"], 0.16)
+        self.assertEqual(details["solar"], 0.0)
+        self.assertEqual(details["solar_kwh"], 0.0)
+
+    def test_solar_storage_value_compares_equal_charge_and_respects_curtailment(self):
+        sunny = replace(CHEAP, solar_kw=2)
+        for curtail in (True, False):
+            cfg = Config(curtail=curtail)
+            outcome = plan([sunny, EXPENSIVE], 50, cfg)
+            details = savings(outcome, 50, cfg)
+            self.assertEqual(details["solar_kwh"], 0.8)
+            self.assertEqual(details["net"], 0.3224)
+            # Without surplus storage, charging from the grid still helps if
+            # the inverter can curtail. Otherwise this cycle must be skipped.
+            self.assertEqual(details["solar"], 0.084 if curtail else 0.3224)
+
+    def test_no_solar_credit_for_grid_charging_during_curtailment(self):
+        sunny = replace(CHEAP, buy=-0.2, sell=-0.1, solar_kw=3)
+        details = savings(plan([sunny, EXPENSIVE], 50, Config()), 50, Config())
+        self.assertEqual(details["charge_kwh"], 0.8)
+        self.assertEqual(details["solar_kwh"], 0.0)
+        self.assertEqual(details["solar"], 0.0)
+
+    def test_forced_solar_storage_has_no_comparable_alternative(self):
+        sunny = replace(CHEAP, solar_kw=2.3)
+        cfg = Config(curtail=False, grid_kw=1)
+        outcome = plan([sunny], 50, cfg)
+        details = savings(outcome, 50, cfg)
+        self.assertEqual(details["solar_kwh"], 0.3)
+        self.assertIsNone(details["solar"])
+        self.assertAlmostEqual(details["net"], -outcome.terminal_adjustment)
 
     def test_ev_and_measured_charging_each_block_discharge(self):
         expensive = replace(CHEAP, buy=0.8)
@@ -105,6 +137,9 @@ class PlannerTest(TestCase):
         self.assertAlmostEqual(
             outcome.cost, outcome.steps[0].cost + outcome.terminal_adjustment
         )
+        details = savings(outcome, 80, Config(grid_kw=1))
+        self.assertAlmostEqual(details["gross"], round(0.05 - 0.5 / 0.9 * 0.1, 5))
+        self.assertEqual(details["wear"], 0.015)
         with self.assertRaisesRegex(ValueError, "No feasible"):
             plan([overloaded], 10, Config(grid_kw=1))
 

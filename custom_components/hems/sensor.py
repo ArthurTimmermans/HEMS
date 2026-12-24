@@ -4,6 +4,7 @@ from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
+    SensorStateClass,
 )
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -18,6 +19,7 @@ SENSORS = (
     SensorEntityDescription(
         key="buy",
         name="Import price",
+        state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement="EUR/kWh",
         icon="mdi:transmission-tower-import",
         suggested_display_precision=4,
@@ -25,6 +27,7 @@ SENSORS = (
     SensorEntityDescription(
         key="sell",
         name="Export price",
+        state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement="EUR/kWh",
         icon="mdi:transmission-tower-export",
         suggested_display_precision=4,
