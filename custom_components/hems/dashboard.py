@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from hashlib import sha256
+from math import isfinite
 from pathlib import Path
 from typing import Any
 
@@ -14,14 +15,26 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.json import cached_json_fragment, json_fragment
-from homeassistant.helpers.singleton import singleton
 from homeassistant.util.hass_dict import HassKey
 
 from . import DOMAIN
 from .measurements import ENERGY
 
 CARD_FILE = Path(__file__).parent / "frontend" / "hems-plan-card.js"
-CARD_URL = "/hems-assets/hems-plan-card.js"
+PLAN_FILES = (CARD_FILE, CARD_FILE.with_name("charging-windows.mjs"))
+COMPARISON_FILES = (
+    CARD_FILE.with_name("hems-comparison-card.mjs"),
+    CARD_FILE.with_name("comparison.mjs"),
+    CARD_FILE.with_name("comparison-history.mjs"),
+)
+SAVINGS_FILES = (
+    CARD_FILE.with_name("hems-savings-card.mjs"),
+    CARD_FILE.with_name("savings-history.mjs"),
+    CARD_FILE.with_name("comparison-history.mjs"),
+    CARD_FILE.with_name("savings-dispatch.mjs"),
+    CARD_FILE.with_name("savings.mjs"),
+)
+_MODULE_ROUTES = HassKey[set[str]]("hems_module_routes")
 DASHBOARD_PATH = "hems-energy"
 ICON = "mdi:home-lightning-bolt"
 SERIES_COLORS = {
@@ -33,20 +46,35 @@ SERIES_COLORS = {
 }
 
 
-@singleton(HassKey[str]("hems_card_url"), async_=True)
-async def _async_serve_card(hass: HomeAssistant) -> str:
-    """HA's HTTP router lives across entry reloads. Register only the JS file."""
-    content = await hass.async_add_executor_job(CARD_FILE.read_bytes)
-    await hass.http.async_register_static_paths(
-        [StaticPathConfig(CARD_URL, str(CARD_FILE), True)]
-    )
-    return f"{CARD_URL}?v={sha256(content).hexdigest()[:16]}"
+def _module_base(files: tuple[Path, ...]) -> str:
+    """Version the entire module graph so relative imports share the cache key."""
+    digest = sha256()
+    for path in files:
+        digest.update(path.name.encode())
+        digest.update(sha256(path.read_bytes()).digest())
+    return f"/hems-assets/{digest.hexdigest()[:16]}"
+
+
+async def _async_serve_card(hass: HomeAssistant, files: tuple[Path, ...]) -> str:
+    """Serve only these modules, reusing existing routes across entry reloads."""
+    base = await hass.async_add_executor_job(_module_base, files)
+    registered = hass.data.setdefault(_MODULE_ROUTES, set())
+    if base not in registered:
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(f"{base}/{path.name}", str(path), True) for path in files]
+        )
+        registered.add(base)
+    return f"{base}/{files[0].name}"
 
 
 async def async_setup_dashboard(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Install a sidebar panel without writing to user dashboards or resources."""
     dashboards = hass.data[lovelace.LOVELACE_DATA].dashboards
-    module = await _async_serve_card(hass)
+    modules = (
+        await _async_serve_card(hass, PLAN_FILES),
+        await _async_serve_card(hass, COMPARISON_FILES),
+        await _async_serve_card(hass, SAVINGS_FILES),
+    )
     path = DASHBOARD_PATH
     suffix = 1
     while path in dashboards or frontend.async_panel_exists(hass, path):
@@ -57,10 +85,21 @@ async def async_setup_dashboard(hass: HomeAssistant, entry: ConfigEntry) -> None
     if any((board.config or {}).get("title") == title for board in dashboards.values()):
         title = "HEMS (managed)"
     board = HemsDashboard(hass, path, title, entry)
-    owns_module = module not in hass.data[frontend.DATA_EXTRA_MODULE_URL].urls
-    if owns_module:
-        frontend.add_extra_js_url(hass, module)
+    owned_modules = []
+
+    @callback
+    def remove() -> None:
+        if dashboards.get(path) is board:
+            del dashboards[path]
+            frontend.async_remove_panel(hass, path)
+        for module in owned_modules:
+            frontend.remove_extra_js_url(hass, module)
+
     try:
+        for module in modules:
+            if module not in hass.data[frontend.DATA_EXTRA_MODULE_URL].urls:
+                owned_modules.append(module)
+                frontend.add_extra_js_url(hass, module)
         frontend.async_register_built_in_panel(
             hass,
             lovelace.DOMAIN,
@@ -69,26 +108,29 @@ async def async_setup_dashboard(hass: HomeAssistant, entry: ConfigEntry) -> None
             frontend_url_path=path,
             config={"mode": board.mode},
         )
+        dashboards[path] = board
+        board.notify_updated()
     except Exception:
-        if owns_module:
-            frontend.remove_extra_js_url(hass, module)
+        remove()
         raise
-    dashboards[path] = board
-
-    @callback
-    def remove() -> None:
-        if dashboards.get(path) is board:
-            del dashboards[path]
-            frontend.async_remove_panel(hass, path)
-        if owns_module:
-            frontend.remove_extra_js_url(hass, module)
 
     entry.async_on_unload(remove)
-    board.notify_updated()
+
+
+def _card_view(title: str, path: str, card: dict) -> dict:
+    """Give each custom card the full width of a responsive section."""
+    card["grid_options"] = {"columns": "full", "rows": "auto"}
+    return {
+        "title": title,
+        "path": path,
+        "type": "sections",
+        "max_columns": 3,
+        "sections": [{"type": "grid", "column_span": 3, "cards": [card]}],
+    }
 
 
 class HemsDashboard(LovelaceConfig):
-    """Generate the two views on demand, including renamed HEMS sensors."""
+    """Generate views on demand, including renamed HEMS sensors."""
 
     def __init__(
         self, hass: HomeAssistant, path: str, title: str, entry: ConfigEntry
@@ -117,7 +159,7 @@ class HemsDashboard(LovelaceConfig):
         self._config_updated()
 
     async def async_get_info(self) -> dict[str, Any]:
-        return {"mode": self.mode, "views": 2}
+        return {"mode": self.mode, "views": 4}
 
     async def async_json(self, force: bool) -> json_fragment:
         return cached_json_fragment(await self.async_load(force))
@@ -159,18 +201,52 @@ class HemsDashboard(LovelaceConfig):
                 "type": "markdown",
                 "content": "Enable the HEMS Plan sensor to see the schedule.",
             }
-        card["grid_options"] = {"columns": "full", "rows": "auto"}
+        # Manual annual comparisons remain usable without any history or plan.
+        mode = self.entry.data["export_mode"]
+        tax = self.entry.data.get("tax_net")
+        comparison = {
+            "type": "custom:hems-comparison-card",
+            "plan": plan,
+            "buy": self._sensor("buy"),
+            "sell": self._sensor("sell"),
+            "spot": self._sensor("spot") if mode in ("budget", "flex") else None,
+            "export_mode": mode,
+            "tax_net": tax if type(tax) in (int, float) and isfinite(tax) else None,
+        }
+        # Only pass the measurements and physical limits needed for replay.
+        data = self.entry.data
+        savings = {
+            "type": "custom:hems-savings-card",
+            "buy": comparison["buy"],
+            "sell": comparison["sell"],
+            **{
+                key: data[key]
+                for key in (
+                    "load_sensor",
+                    "solar_sensor",
+                    "solar_inverted",
+                    "soc_sensor",
+                    "ev_power",
+                    "ev_max_kw",
+                    "battery_charge_sensor",
+                    "battery_discharge_sensor",
+                    "capacity_kwh",
+                    "reserve_pct",
+                    "charge_kw",
+                    "discharge_kw",
+                    "grid_kw",
+                    "efficiency",
+                    "wear_per_kwh",
+                    "curtail",
+                )
+                if key in data
+            },
+        }
         sections = self._live_sections()
         return {
             "title": "HEMS",
             "views": [
-                {
-                    "title": "Plan",
-                    "path": "plan",
-                    "type": "sections",
-                    "max_columns": 3,
-                    "sections": [{"type": "grid", "column_span": 3, "cards": [card]}],
-                },
+                _card_view("Plan", "plan", card),
                 {
                     "title": "Live",
                     "path": "live",
@@ -178,6 +254,8 @@ class HemsDashboard(LovelaceConfig):
                     "max_columns": len(sections),
                     "sections": sections,
                 },
+                _card_view("Compare", "compare", comparison),
+                _card_view("Savings", "savings", savings),
             ],
         }
 

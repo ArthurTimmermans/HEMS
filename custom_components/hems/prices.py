@@ -36,6 +36,7 @@ class Price:
     import_price: float
     export_price: float
     bonus: float = 0
+    spot: float | None = None  # EUR/kWh excluding VAT, before supplier adjustments
 
 
 def _amount(raw, unit: str | None = None) -> float:
@@ -136,9 +137,7 @@ def _schedule(state: PriceState, field: str, hour: datetime) -> dict[datetime, f
 
 
 def _flex_export(stamp: datetime, spot: float, settings: Mapping) -> float:
-    """Dutch consumer FlexPrijsStroom §13.3, previewing post-netting terms."""
-    if settings["market_includes_vat"]:
-        spot /= 1.21
+    """Apply FlexPrijsStroom §13.3 to the spot price excluding VAT."""
     if stamp.astimezone(NL).year < 2030:
         spot = max(spot, (spot + _amount(settings["purchase_fee_net"])) / 2)
     return spot - _amount(settings["sale_fee_gross"])
@@ -211,17 +210,19 @@ def entity_prices(
     prices = []
     while hour in buys and hour in sells:
         sell, bonus = sells[hour], 0
+        spot = None
         if mode == "budget":
-            market = round(sell / 1.21 - _amount(settings["tax_net"]), 8)
+            spot = round(sell / 1.21 - _amount(settings["tax_net"]), 8)
             sell, bonus = budget_export(
                 hour,
-                market,
+                spot,
                 bonus_enabled="export_meter" in settings,
                 exported_kwh=exported_kwh,
             )
         elif mode == "flex":
-            sell = _flex_export(hour, sell, settings)
-        prices.append(Price(hour, buys[hour], sell, bonus))
+            spot = sell / 1.21 if settings["market_includes_vat"] else sell
+            sell = _flex_export(hour, spot, settings)
+        prices.append(Price(hour, buys[hour], sell, bonus, spot))
         hour += HOUR
     if len(prices) == 1:
         warnings.append(

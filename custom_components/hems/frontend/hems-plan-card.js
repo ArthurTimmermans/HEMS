@@ -1,4 +1,6 @@
 /** Read-only plan card served by the HEMS integration. */
+import { dailyWindows, chargeNeeds, quantity } from "./charging-windows.mjs";
+
 const timeZone = "Europe/Amsterdam";
 const local = (options) => new Intl.DateTimeFormat("en-GB", { timeZone, ...options }).format;
 const day = local({ day: "numeric", month: "short" });
@@ -9,6 +11,7 @@ const zonedClock = local({ hour: "2-digit", minute: "2-digit", timeZoneName: "sh
 const endTime = (step) => Math.round(Date.parse(step.start) / 60000 + step.hours * 60) * 60000;
 const amount = (n, digits) => (Math.abs(n) < 0.5 * 10 ** -digits ? 0 : n).toFixed(digits);
 const eur = (n, digits = 2) => amount(n, digits).replace(/^(-?)/, "$1€").replace("-", "−");
+const tiny = (n) => n !== 0 && Math.abs(n) < .01;
 const power = (n) => `${amount(Math.abs(n), 2)} kW`;
 
 const paths = {
@@ -78,6 +81,20 @@ const css = `
   }
   .metric small {font-size: .5em; font-weight:520; letter-spacing:0; color:var(--sub)}
   #savings {color:var(--accent)}
+  #savings.loss {color:var(--alert)}
+  #breakdown {margin:-14px 0 16px; font-size:13px}
+  #breakdown summary {
+    width:fit-content; color:var(--accent); font-weight:550; padding:7px 0; cursor:pointer;
+  }
+  #breakdown summary:focus-visible {outline:3px solid var(--secondary); border-radius:6px}
+  .calculation {
+    display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));
+    gap:var(--gap); background:var(--tint); padding:16px; margin-top:5px; border-radius:14px;
+  }
+  .calculation dl {display:grid; grid-template-columns:1fr auto; gap:6px 12px; margin:0}
+  .calculation dd {margin:0; text-align:right; font-weight:550}
+  .calculation .subtotal {border-top:1px solid var(--edge); padding-top:6px; font-weight:650}
+  .calculation p {margin-top:10px}
   .layout {
     display:grid; grid-template-columns:minmax(0,1fr) clamp(302px,31%,360px);
     gap:var(--gap); border-top:1px solid var(--edge); padding-top:var(--gap);
@@ -153,6 +170,47 @@ const css = `
   .device strong,.device b {font-weight:600}
   .device b {margin-left:auto; white-space:nowrap; letter-spacing:-.015em}
   .device p {margin-top:1px; font-size:12px}
+  #charging {margin-top:var(--gap); border-top:1px solid var(--edge); padding-top:var(--gap)}
+  #charging > .sub {margin-top:4px}
+  #vehicles {
+    display:grid; gap:16px; margin-top:16px;
+    grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));
+  }
+  #vehicles article {
+    min-width:0; padding:clamp(14px,2cqw,22px); border:1px solid var(--edge);
+    border-radius:16px; overflow-wrap:anywhere;
+  }
+  #vehicles .row {flex-wrap:wrap; gap:2px 10px}
+  #vehicles h4 {font-size:16px; font-weight:630; margin:0; letter-spacing:-.015em}
+  #vehicles .level {color:var(--secondary); font-weight:620}
+  #vehicles details {margin-top:8px; font-size:13px}
+  #vehicles summary {color:var(--accent); cursor:pointer; padding:6px 0; font-weight:550}
+  #vehicles summary:focus-visible,#vehicles input:focus-visible {
+    outline:3px solid var(--secondary); outline-offset:2px; border-radius:6px
+  }
+  #vehicles .inputs {
+    display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; align-items:end;
+    background:var(--tint); border-radius:12px; padding:12px;
+  }
+  #vehicles label {font-size:12px; font-weight:550}
+  #vehicles input {
+    display:block; width:100%; min-width:0; background:var(--paper); color:var(--ink);
+    border:1px solid var(--edge); border-radius:8px; padding:8px; margin-top:4px;
+    font:inherit; font-size:16px;
+  }
+  #vehicles input.manual {border-color:var(--secondary)}
+  #vehicles .inputs .row {grid-column:1/-1; color:var(--sub); font-size:12px}
+  #vehicles .inputs button {background:var(--paper); padding:0 12px; color:var(--accent)}
+  .charge-track {display:flex; height:7px; background:var(--tint); margin:10px 0; border-radius:6px; overflow:hidden}
+  .charge-target {background:color-mix(in srgb,var(--secondary) 34%,transparent); height:100%}
+  .charge-current {background:var(--secondary); height:100%}
+  .energy-needed {margin-top:10px; font-weight:560}
+  #vehicles .warning {color:var(--alert); margin-top:7px}
+  .charge-window {margin-top:14px; padding-top:12px; border-top:1px solid var(--edge)}
+  .charge-window .slot {font-size:17px; font-weight:620; letter-spacing:-.02em; margin:3px 0}
+  .charge-window strong,.target-met {color:var(--accent); font-weight:620}
+  .target-met {margin-top:12px}
+  #vehicles .shortfall {color:var(--alert)}
   footer {display:flex; align-items:flex-start; gap:9px; margin-top:22px}
   footer svg {margin-top:1px}
   #alerts {color:var(--alert); margin-top:18px; overflow-wrap:anywhere}
@@ -219,6 +277,33 @@ template.innerHTML = `
       <div class="metric">Solar forecast<strong><span id="solar"></span> <small>kWh</small></strong></div>
       <div class="metric">Home demand<strong><span id="load"></span> <small>kWh</small></strong></div>
     </div>
+    <details id="breakdown" hidden>
+      <summary>How savings are calculated</summary>
+      <div class="calculation">
+        <div>
+          <dl>
+            <dt>Baseline cost</dt><dd id="baseline"></dd>
+            <dt>Planned grid cost</dt><dd id="grid-cost"></dd>
+            <dt id="adjustment-label">Stored energy adjustment</dt><dd id="adjustment"></dd>
+            <dt class="subtotal">Gross savings</dt><dd class="subtotal" id="gross"></dd>
+            <dt id="wear-label">Battery wear</dt><dd id="wear"></dd>
+            <dt class="subtotal">Net savings</dt><dd class="subtotal" id="net"></dd>
+          </dl>
+          <p class="sub" id="baseline-note"></p>
+        </div>
+        <div>
+          <dl>
+            <dt>EV timing savings</dt><dd id="ev-saving"></dd>
+            <dt>Solar storage savings</dt><dd id="solar-saving"></dd>
+            <dt class="subtotal">Battery input</dt><dd class="subtotal" id="charge-kwh"></dd>
+            <dt>From surplus solar</dt><dd id="solar-kwh"></dd>
+            <dt>Battery output</dt><dd id="discharge-kwh"></dd>
+            <dt>Round-trip efficiency</dt><dd id="round-trip"></dd>
+          </dl>
+          <p class="sub" id="source-note"></p>
+        </div>
+      </div>
+    </details>
     <div class="layout">
       <section>
         <div class="row"><h3>Hourly outlook</h3>
@@ -269,6 +354,13 @@ template.innerHTML = `
       </aside>
     </div>
     <div id="alerts" role="status"></div>
+    <section id="charging" aria-labelledby="charging-title" hidden>
+      <h3 id="charging-title">Car charging</h3>
+      <p class="sub">Each day shows the cheapest continuous charge to target or the largest possible top-up.
+        Estimates include lost export income. Options start from the current charge and can overlap.
+        No sessions are booked.</p>
+      <div id="vehicles"></div>
+    </section>
     <footer>${icon("info")}<p id="details"></p></footer>
   </div>
 </ha-card>`;
@@ -304,6 +396,205 @@ function scale(values) {
   const high = Math.max(low + 1, Math.ceil(max / gap));
   const ticks = Array.from({ length: high - low + 1 }, (_, i) => (low + i) * gap);
   return { ticks, y: (value) => ((high - value / gap) * 100) / (high - low) };
+}
+
+// These alternatives belong to the whole forecast, independent of the selected chart hour.
+const isoDay = new Intl.DateTimeFormat("sv-SE", { timeZone }).format;
+const known = Number.isFinite;
+const kwh = (value) => `${value > 0 && value < .05 ? "<0.1" : amount(value, 1)} kWh`;
+const pct = (value) => known(value) ? `${+amount(value, 1)}%` : "—";
+
+function duration(hours) {
+  const minutes = Math.round(hours * 60);
+  if (!minutes) return hours > 0 ? "<1 min" : "0 min";
+  return [minutes >= 60 && `${Math.floor(minutes / 60)}h`, minutes % 60 && `${minutes % 60}m`]
+    .filter(Boolean).join(" ");
+}
+
+function sessionTime(start, end) {
+  if (end - start >= 60000) {
+    start = Math.round(start / 60000) * 60000;
+    end = Math.round(end / 60000) * 60000;
+  }
+  // Show offsets for repeated Amsterdam hours, even if both endpoints are in the same fold.
+  const ambiguous = (t) => clock(t - 3600000) === clock(t) || clock(t + 3600000) === clock(t);
+  const zone = ambiguous(start) || ambiguous(end) ||
+    zonedClock(start).split(" ")[1] !== zonedClock(end).split(" ")[1];
+  const format = end - start < 60000
+    ? local({ hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: zone ? "shortOffset" : undefined })
+    : zone ? zonedClock : clock;
+  return `${format(start)} – ${isoDay(end) === isoDay(start) ? format(end) : "24:00"}`;
+}
+
+function element(tag, className = "", text) {
+  const el = document.createElement(tag);
+  el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+function chargingWindow(label, window) {
+  const block = element("div", "charge-window");
+  const title = element("div", "row");
+  title.append(element("b", "", label));
+  block.append(title);
+  if (!window) {
+    title.append(element("span", "sub", "No prices available"));
+    return block;
+  }
+  title.append(element("span", "sub", `${duration(window.coverage_hours)} priced`));
+  const start = Date.parse(window.start), end = Date.parse(window.end);
+  if (!known(start) || !known(end) || end <= start) {
+    block.append(element("p", "sub shortfall", "No charging capacity in these hours."));
+    return block;
+  }
+  const slot = element("div", "row slot");
+  slot.append(element("span", "", sessionTime(start, end)), element("strong", "", eur(window.cost)));
+  block.append(slot);
+  const details = [duration(window.hours), kwh(window.kwh)];
+  const partial = window.missing_kwh > 0;
+  if (partial) details.push(`${kwh(window.missing_kwh)} more needed from charger`);
+  else if (window.savings >= .005) details.push(`${eur(window.savings)} less than earliest start`);
+  block.append(element("p", partial ? "sub shortfall" : "sub", details.join(" · ")));
+  return block;
+}
+
+const fields = {
+  soc_pct: "Current (%)",
+  target_pct: "Target (%)",
+  capacity_kwh: "Usable (kWh)",
+};
+
+// A live plan can be almost a quarter hour old when the user types a level.
+// Price only the time still available, leaving the chart and demo intact.
+function availableSteps(plan) {
+  const [first, ...later] = plan.steps;
+  const now = Date.now();
+  if (plan.mode !== "shadow" || now <= Date.parse(first.start)) return plan.steps;
+  const hours = (endTime(first) - now) / 3600000;
+  if (hours <= 0) throw new Error("Waiting for a fresh plan for this hour.");
+  return [{ ...first, start: new Date(now).toISOString(), hours }, ...later];
+}
+
+// Keep the inputs mounted during plan updates. Only fields edited in this
+// instance stay fixed. All others follow the latest Home Assistant values.
+class VehiclePanel {
+  constructor(name) {
+    this.name = name;
+    this.panel = element("article");
+    this.panel.setAttribute("aria-label", name);
+    const title = element("div", "row");
+    this.level = element("span", "level");
+    title.append(element("h4", "", name), this.level);
+    this.track = element("div", "charge-track");
+    this.track.setAttribute("aria-hidden", "true");
+    this.current = element("div", "charge-current");
+    this.extra = element("div", "charge-target");
+    this.track.append(this.current, this.extra);
+    this.capacity = element("p", "sub");
+    this.warning = element("p", "sub warning");
+    this.output = element("div");
+    this.output.setAttribute("aria-live", "polite");
+    this.editor = element("details");
+    this.summary = element("summary");
+    const inputs = element("div", "inputs");
+    this.inputs = {};
+    this.manual = new Set();
+    for (const [key, caption] of Object.entries(fields)) {
+      const label = element("label", "", caption);
+      const input = this.inputs[key] = element("input");
+      input.inputMode = "decimal";
+      input.autocomplete = "off";
+      input.maxLength = 9;
+      input.placeholder = "—";
+      input.oninput = () => {
+        this.manual.add(key);
+        input.classList.add("manual");
+        this.estimate();
+      };
+      label.append(input);
+      inputs.append(label);
+    }
+    const note = element("div", "row");
+    this.reset = element("button", "", "Reset");
+    this.reset.type = "button";
+    this.reset.onclick = () => {
+      this.manual.clear();
+      this.update(this.car, this.plan);
+      this.summary.focus();
+    };
+    note.append(element("span", "", "Edits last until reload."), this.reset);
+    inputs.append(note);
+    this.editor.append(this.summary, inputs);
+    this.panel.append(title, this.track, this.capacity, this.warning, this.editor, this.output);
+  }
+
+  update(car, plan) {
+    this.car = car;
+    this.plan = plan;
+    this.warning.textContent = car.warning || "";
+    this.warning.hidden = !car.warning;
+    for (const [key, input] of Object.entries(this.inputs)) {
+      if (this.manual.has(key)) continue;
+      input.classList.remove("manual");
+      const value = known(car[key]) ? String(car[key]) : "";
+      if (input.value !== value) input.value = value;
+      if (!value) this.editor.open = true;
+    }
+    this.estimate();
+  }
+
+  estimate() {
+    const { car, plan } = this;
+    const [level, target, capacity] = Object.values(this.inputs).map((input) => quantity(input.value));
+    const valid = (value) => known(value) && value >= 0 && value <= 100;
+    const overrides = [...this.manual].map((key) => ({
+      soc_pct: "level", target_pct: "target", capacity_kwh: "capacity",
+    })[key]);
+    this.summary.textContent = overrides.length
+      ? `Manual preview · ${overrides.join(", ")}`
+      : Object.keys(fields).every((key) => known(car[key])) ? "Try different levels" : "Enter missing values";
+    this.reset.hidden = !overrides.length;
+    this.level.textContent = valid(level) && valid(target)
+      ? `${pct(level)} → ${pct(target)} target`
+      : valid(level) ? `${pct(level)} charged` : valid(target) ? `${pct(target)} target` : "Level unavailable";
+    this.track.hidden = !valid(level);
+    this.current.style.width = `${valid(level) ? level : 0}%`;
+    this.extra.style.width = `${valid(level) && valid(target) ? Math.max(0, target - level) : 0}%`;
+    this.capacity.hidden = !known(capacity) || capacity <= 0;
+    if (!this.capacity.hidden) {
+      const source = this.manual.has("capacity_kwh") ? "manual entry" : {
+        history: `estimated from ${car.samples} ${car.samples === 1 ? "session" : "sessions"}`,
+        sensor: "sensor reading", manual: "profile setting",
+      }[car.source];
+      const full = valid(level) && `${kwh(capacity * (100 - level) / 100)} to full`;
+      this.capacity.textContent = [`${kwh(capacity)} usable`, source, full].filter(Boolean).join(" · ");
+    }
+    this.output.replaceChildren();
+    if (valid(level) && valid(target) && level >= target) {
+      this.output.append(element("p", "target-met", "Target reached"));
+      return;
+    }
+    if (!this.inputs.soc_pct.value.trim()) {
+      this.output.append(element("p", "sub", "Enter the current charge to see the best times."));
+      return;
+    }
+    try {
+      const { battery_kwh, wall_kwh } = chargeNeeds(level, target, capacity, car.efficiency_pct);
+      const windows = dailyWindows(availableSteps(plan), wall_kwh, car.max_kw, plan.vehicle_grid_kw, plan.vehicle_observed_kw);
+      const today = isoDay(Date.parse(plan.steps[0].start));
+      // Advance the calendar date at noon so 23- and 25-hour days both work.
+      const tomorrow = isoDay(Date.parse(today + "T12:00:00Z") + 86400000);
+      const find = (date) => windows.find((entry) => entry.date === date);
+      this.output.append(
+        element("p", "energy-needed", `${kwh(battery_kwh)} to battery · ${kwh(wall_kwh)} from charger`),
+        element("p", "sub", `Up to ${+amount(car.max_kw, 2)} kW · ${pct(car.efficiency_pct)} efficiency`),
+        chargingWindow("Today", find(today)), chargingWindow("Tomorrow", find(tomorrow)),
+      );
+    } catch (error) {
+      this.output.append(element("p", "sub warning", error.message));
+    }
+  }
 }
 
 class HemsPlanCard extends HTMLElement {
@@ -364,6 +655,7 @@ class HemsPlanCard extends HTMLElement {
   }
   setConfig(config) {
     if (!config.entity) throw new Error("Specify the plan entity, e.g. sensor.hems_plan");
+    if (this.entity !== config.entity) this.vehiclePanels = [];
     this.entity = config.entity;
     this.charger = config.charger;
     this.$("#car").hidden = this.charger === "none";
@@ -407,7 +699,7 @@ class HemsPlanCard extends HTMLElement {
     const last = endTime(a.steps.at(-1));
     this.text("range", `${day(first)}, ${clock(first)} – ${day(last)}, ${clock(last)}`);
     this.text("updated", `Updated ${clock(Date.parse(a.updated))}`);
-    this.text("savings", eur(a.baseline - a.cost));
+    this.showSavings(a);
     this.text("cost", eur(a.cost));
     for (const key of ["solar", "load"]) {
       this.text(
@@ -424,18 +716,66 @@ class HemsPlanCard extends HTMLElement {
     }
     this.$("#alerts").hidden = !warnings.length;
     this.text("alerts", warnings.join(" "));
-    const evBaseline = a.steps.some((step) => step.ev_kw > 0)
-      ? " and charges the same EV energy as early as possible"
-      : "";
+    const cars = Array.isArray(a.vehicles) ? a.vehicles.filter(Boolean) : [];
+    this.$("#charging").hidden = !cars.length;
+    if (this.vehiclePanels.length !== cars.length || cars.some((car, i) => car.name !== this.vehiclePanels[i].name)) {
+      this.vehiclePanels = cars.map((car) => new VehiclePanel(car.name));
+      this.$("#vehicles").replaceChildren(...this.vehiclePanels.map((view) => view.panel));
+    }
+    this.vehiclePanels.forEach((view, i) => view.update(cars[i], a));
     this.text(
       "details",
-      `Read-only forecast. The ${eur(a.baseline)} baseline keeps the battery idle${evBaseline}. Plan cost includes battery wear${a.terminal_adjustment ? " and the change in stored energy" : ""}.`,
+      "Read-only forecast. Projected savings include battery losses and wear. Forecasts overlap on refresh, so adding them together would double-count savings.",
     );
 
     // Time-proportional widths keep the first partial hour honest.
     this.bounds = a.steps.map((s) => ((Date.parse(s.start) - first) * 100) / (last - first));
     this.bounds.push(100);
     this.draw(this.showPower);
+  }
+
+  showSavings(a) {
+    const s = a.savings;
+    const net = s?.net ?? +amount(a.baseline - a.cost, 5);
+    this.text("savings", eur(net, tiny(net) ? 5 : 2));
+    this.$("#savings").classList.toggle("loss", net < 0);
+    this.$("#breakdown").hidden = !s;
+    if (!s) return;
+    // Keep fine precision throughout a close comparison so the ledger adds up.
+    const adjustment = a.terminal_adjustment || 0;
+    const grid = a.cost - s.wear - adjustment;
+    const cents = (n) => Math.round(+amount(n, 2) * 100);
+    const precise = [net, s.gross, s.wear, adjustment].some(tiny) ||
+      cents(a.baseline) - cents(grid) - cents(adjustment) !== cents(s.gross) ||
+      cents(s.gross) - cents(s.wear) !== cents(net);
+    const money = (n) => eur(n, precise || tiny(n) ? 5 : 2);
+    this.text("baseline", money(a.baseline));
+    this.text("grid-cost", money(grid));
+    this.$("#adjustment-label").hidden = this.$("#adjustment").hidden = !adjustment;
+    this.text("adjustment", money(adjustment));
+    this.text("gross", money(s.gross));
+    this.text("wear-label", `Battery wear · ${+amount(s.wear_per_kwh * 100, 3)} ct/kWh discharged`);
+    this.text("wear", money(-s.wear));
+    this.text("net", money(net));
+    const scheduled = known(s.ev);
+    const early = scheduled ? " and charges the same EV energy as early as possible" : "";
+    const storage = adjustment ? " Gross savings also account for the change in stored energy." : "";
+    this.text("baseline-note",
+      `The baseline keeps the battery idle${early}. Gross savings are the difference in grid costs, including export income.${storage}`);
+    this.text("ev-saving", scheduled ? money(s.ev) : this.charger === "observe" ? "Observe only" : "No EV plan");
+    this.text("solar-saving", known(s.solar) ? money(s.solar) : "Unavailable");
+    const energy = (n) => `${tiny(n) ? "<0.01" : amount(n, 2)} kWh`;
+    this.text("charge-kwh", energy(s.charge_kwh));
+    this.text("solar-kwh", energy(s.solar_kwh));
+    this.text("discharge-kwh", energy(s.discharge_kwh));
+    this.text("round-trip", pct(100 * s.efficiency));
+    const ev = scheduled
+      ? "EV savings compare charging times with the home battery idle."
+      : "Charging suggestions for individual cars are separate from this total.";
+    const solar = known(s.solar)
+      ? "Solar savings show the extra benefit of storing surplus solar at the same final charge."
+      : "A plan without solar storage could not reach the same battery end level.";
+    this.text("source-note", `${ev} ${solar}`);
   }
 
   draw(showPower) {

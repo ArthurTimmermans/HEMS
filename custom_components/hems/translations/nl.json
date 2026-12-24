@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "Meetgegevens koppelen",
-        "description": "HEMS geeft alleen advies en stuurt geen apparaten aan. Heb je geen laadpaal? Laat dan de velden voor de auto leeg.",
+        "description": "HEMS geeft alleen advies en stuurt geen apparaten aan. Wil je alleen laadadvies per auto? Laat dan de velden voor de laadpaal leeg.",
         "data": {
           "load_sensor": "Huishoudverbruik inclusief auto",
           "solar_sensor": "AC-vermogen zonnepanelen",
@@ -42,6 +42,52 @@
               "battery_discharge_sensor": "Kies het gemeten ontlaadvermogen in W of kW.",
               "stored_energy_sensor": "Heb je voor het laadniveau een percentage gekozen? Dan kun je ook de resterende energie in Wh of kWh tonen.",
               "solar_tomorrow_sensor": "Kies het dagtotaal voor morgen in Wh of kWh. De planner gebruikt de afzonderlijke verwachting per uur."
+            }
+          },
+          "vehicle_1": {
+            "name": "Auto 1 (optioneel)",
+            "description": "Bekijk het laadadvies op het tabblad Plan, los van de laadplanning. Voor handmatig gebruik vul je hier een naam en de bruikbare capaciteit in. Vul het huidige laadniveau in op het dashboard.",
+            "data": {
+              "name": "Naam van de auto",
+              "soc_sensor": "Huidig laadniveau (%)",
+              "target_sensor": "Laadlimiet (%)",
+              "target_pct": "Standaard laaddoel",
+              "capacity_sensor": "Bruikbare accucapaciteit",
+              "capacity_kwh": "Handmatig opgegeven bruikbare capaciteit",
+              "energy_sensor": "Geladen energie voor deze auto",
+              "energy_at_wall": "Energie gemeten bij de laadpaal",
+              "efficiency_pct": "Laadrendement",
+              "max_kw": "Maximaal laadvermogen"
+            },
+            "data_description": {
+              "target_pct": "Dit doel geldt als de laadlimiet van de auto niet beschikbaar is.",
+              "capacity_sensor": "Kies de bruikbare capaciteit van een volle accu in Wh of kWh. De resterende energie varieert met het laadniveau en is hiervoor ongeschikt.",
+              "energy_sensor": "Koppel voor een schatting van de capaciteit het laadniveau aan de sessie- of totaalteller van deze auto in Wh of kWh. Vermijd gedeelde laadpaalmeters.",
+              "energy_at_wall": "Zet aan als de teller ook laadverliezen meet. Laat uit als de teller meet hoeveel energie de accu opslaat.",
+              "max_kw": "Gebruik de laagste van de twee AC-vermogenslimieten van de auto en de laadpaal."
+            }
+          },
+          "vehicle_2": {
+            "name": "Auto 2 (optioneel)",
+            "description": "Bekijk het laadadvies op het tabblad Plan, los van de laadplanning. Voor handmatig gebruik vul je hier een naam en de bruikbare capaciteit in. Vul het huidige laadniveau in op het dashboard.",
+            "data": {
+              "name": "Naam van de auto",
+              "soc_sensor": "Huidig laadniveau (%)",
+              "target_sensor": "Laadlimiet (%)",
+              "target_pct": "Standaard laaddoel",
+              "capacity_sensor": "Bruikbare accucapaciteit",
+              "capacity_kwh": "Handmatig opgegeven bruikbare capaciteit",
+              "energy_sensor": "Geladen energie voor deze auto",
+              "energy_at_wall": "Energie gemeten bij de laadpaal",
+              "efficiency_pct": "Laadrendement",
+              "max_kw": "Maximaal laadvermogen"
+            },
+            "data_description": {
+              "target_pct": "Dit doel geldt als de laadlimiet van de auto niet beschikbaar is.",
+              "capacity_sensor": "Kies de bruikbare capaciteit van een volle accu in Wh of kWh. De resterende energie varieert met het laadniveau en is hiervoor ongeschikt.",
+              "energy_sensor": "Koppel voor een schatting van de capaciteit het laadniveau aan de sessie- of totaalteller van deze auto in Wh of kWh. Vermijd gedeelde laadpaalmeters.",
+              "energy_at_wall": "Zet aan als de teller ook laadverliezen meet. Laat uit als de teller meet hoeveel energie de accu opslaat.",
+              "max_kw": "Gebruik de laagste van de twee AC-vermogenslimieten van de auto en de laadpaal."
             }
           }
         }
@@ -145,7 +191,13 @@
       "invalid_soc": "Kies het laadniveau in procenten of de resterende energie in Wh of kWh.",
       "invalid_energy": "Kies een sensor die de energie in Wh of kWh doorgeeft.",
       "invalid_forecast": "Kies een verwachting met bruikbare waarden en tijdstippen. Alleen een dagtotaal is onvoldoende.",
-      "invalid_ev_states": "Kies minstens één geldige status. Laat unknown en unavailable weg."
+      "invalid_ev_states": "Kies minstens één geldige status. Laat unknown en unavailable weg.",
+      "duplicate_vehicle": "Geef elke auto een andere naam.",
+      "missing_vehicle_soc": "Kies ook het huidige laadniveau van deze auto om de capaciteit te schatten uit de geladen energie.",
+      "invalid_vehicle_pct": "Kies voor het laadniveau en de laadlimiet een waarde tussen 0 en 100 met de eenheid %.",
+      "invalid_vehicle_capacity": "Kies een bruikbare accucapaciteit in Wh of kWh, tussen 5 en 200 kWh.",
+      "invalid_vehicle_energy": "Kies voor deze auto een laadteller in Wh of kWh met een waarde van nul of hoger.",
+      "invalid_vehicle_number": "Controleer het laaddoel, de capaciteit, het rendement en het laadvermogen van de auto. Vul geldige getallen in."
     },
     "abort": {
       "single_instance_allowed": "HEMS is al ingesteld. Kies Opnieuw configureren om de instellingen te wijzigen.",

@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "Connect your household measurements",
-        "description": "HEMS recommends a schedule without controlling your equipment. Leave the EV fields blank if you do not have a charger.",
+        "description": "HEMS recommends a schedule without controlling your equipment. Leave the EV charger fields blank if you only want advice for individual cars.",
         "data": {
           "load_sensor": "Household consumption including EV",
           "solar_sensor": "Solar AC output",
@@ -42,6 +42,52 @@
               "battery_discharge_sensor": "Choose measured discharging power in W or kW.",
               "stored_energy_sensor": "If you selected a percentage for battery charge, you can also show the remaining Wh or kWh.",
               "solar_tomorrow_sensor": "Choose tomorrow’s total in Wh or kWh. The planner uses the separate hourly forecast."
+            }
+          },
+          "vehicle_1": {
+            "name": "Car 1 (optional)",
+            "description": "Get charging advice on the Plan tab, separate from the EV schedule. For manual use, enter a name and usable capacity here, then enter the current charge on the dashboard.",
+            "data": {
+              "name": "Car name",
+              "soc_sensor": "Current charge (%)",
+              "target_sensor": "Charge limit (%)",
+              "target_pct": "Default charge target",
+              "capacity_sensor": "Usable battery capacity",
+              "capacity_kwh": "Manual usable capacity",
+              "energy_sensor": "Energy added to this car",
+              "energy_at_wall": "Energy measured at the charger",
+              "efficiency_pct": "Charging efficiency",
+              "max_kw": "Maximum charging power"
+            },
+            "data_description": {
+              "target_pct": "Used when the car’s charge limit is unavailable.",
+              "capacity_sensor": "Choose the usable capacity of a full battery in Wh or kWh. Remaining energy varies with charge and is unsuitable here.",
+              "energy_sensor": "To estimate capacity, pair the current charge sensor with this car’s session or lifetime charging counter in Wh or kWh. Avoid shared charger meters.",
+              "energy_at_wall": "Enable if the counter includes charging losses. Leave off if it measures energy stored in the battery.",
+              "max_kw": "Use the lower of the car’s and the charger’s AC power limits."
+            }
+          },
+          "vehicle_2": {
+            "name": "Car 2 (optional)",
+            "description": "Get charging advice on the Plan tab, separate from the EV schedule. For manual use, enter a name and usable capacity here, then enter the current charge on the dashboard.",
+            "data": {
+              "name": "Car name",
+              "soc_sensor": "Current charge (%)",
+              "target_sensor": "Charge limit (%)",
+              "target_pct": "Default charge target",
+              "capacity_sensor": "Usable battery capacity",
+              "capacity_kwh": "Manual usable capacity",
+              "energy_sensor": "Energy added to this car",
+              "energy_at_wall": "Energy measured at the charger",
+              "efficiency_pct": "Charging efficiency",
+              "max_kw": "Maximum charging power"
+            },
+            "data_description": {
+              "target_pct": "Used when the car’s charge limit is unavailable.",
+              "capacity_sensor": "Choose the usable capacity of a full battery in Wh or kWh. Remaining energy varies with charge and is unsuitable here.",
+              "energy_sensor": "To estimate capacity, pair the current charge sensor with this car’s session or lifetime charging counter in Wh or kWh. Avoid shared charger meters.",
+              "energy_at_wall": "Enable if the counter includes charging losses. Leave off if it measures energy stored in the battery.",
+              "max_kw": "Use the lower of the car’s and the charger’s AC power limits."
             }
           }
         }
@@ -145,7 +191,13 @@
       "invalid_soc": "Choose battery charge in percent or remaining energy in Wh or kWh.",
       "invalid_energy": "Choose a sensor that reports energy in Wh or kWh.",
       "invalid_forecast": "Choose a forecast with usable values and timestamps. A daily total alone is insufficient.",
-      "invalid_ev_states": "Choose at least one valid state. Leave out unknown and unavailable."
+      "invalid_ev_states": "Choose at least one valid state. Leave out unknown and unavailable.",
+      "duplicate_vehicle": "Give each car a different name.",
+      "missing_vehicle_soc": "To estimate capacity from energy added, also choose this car’s current charge sensor.",
+      "invalid_vehicle_pct": "Choose a current charge and charge limit between 0 and 100 with unit %.",
+      "invalid_vehicle_capacity": "Choose usable battery capacity in Wh or kWh, between 5 and 200 kWh.",
+      "invalid_vehicle_energy": "Choose a non-negative charging counter in Wh or kWh for this car.",
+      "invalid_vehicle_number": "Check the car’s charge target, capacity, efficiency and power limit. Enter finite numbers."
     },
     "abort": {
       "single_instance_allowed": "HEMS is already configured. Use Reconfigure to change it.",

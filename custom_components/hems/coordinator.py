@@ -35,6 +35,7 @@ from .measurements import (
     solar_series,
 )
 from .prices import PRICE_INPUTS, entity_prices
+from .vehicles import VehicleProfiles
 
 _LOGGER = logging.getLogger(__name__)
 EV_INPUTS = ("ev_mode", "ev_power", "ev_energy", "ev_remaining")
@@ -57,6 +58,7 @@ class HemsCoordinator(DataUpdateCoordinator[tuple[str, dict]]):
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         super().__init__(hass, _LOGGER, name=DOMAIN, config_entry=entry)
         self.settings = entry.data
+        self.vehicles = VehicleProfiles(hass, self.settings)
         self._profile: dict[int, float] = {}
         self._profile_hour: datetime | None = None
 
@@ -83,6 +85,7 @@ class HemsCoordinator(DataUpdateCoordinator[tuple[str, dict]]):
             for k in (*EV_INPUTS, *FORECAST_INPUTS, *LIMITS, *PRICE_INPUTS)
             if k in self.settings
         ]
+        watched.extend(self.vehicles.listeners())
         if watched:
             self.config_entry.async_on_unload(
                 async_track_state_change_event(self.hass, watched, changed)
@@ -226,8 +229,10 @@ class HemsCoordinator(DataUpdateCoordinator[tuple[str, dict]]):
             prices = entity_prices(
                 self.settings, self.hass.states.get, now, warnings, exported
             )
-            history, solar = await asyncio.gather(
-                self._history(now), self._solar(warnings)
+            history, solar, _ = await asyncio.gather(
+                self._history(now),
+                self._solar(warnings),
+                self.vehicles.refresh_history(now),
             )
             readings = self._readings(now, warnings)
             # Never serve a previous-hour recommendation if a request crossed the boundary.
@@ -250,6 +255,8 @@ class HemsCoordinator(DataUpdateCoordinator[tuple[str, dict]]):
             raise UpdateFailed(
                 f"Cannot calculate a current shadow plan: {err}"
             ) from err
+        if self.vehicles.cars:
+            data[1]["vehicles"] = self.vehicles.snapshot(now)
         step = data[1]["steps"][0]
         _LOGGER.info(
             "Shadow plan: %s. Import %.4f, export %.4f EUR/kWh. Grid %+.2f kW, battery %+.2f kW, EV %.2f kW",

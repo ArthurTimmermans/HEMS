@@ -4,6 +4,7 @@ from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
+    SensorStateClass,
 )
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -18,6 +19,7 @@ SENSORS = (
     SensorEntityDescription(
         key="buy",
         name="Import price",
+        state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement="EUR/kWh",
         icon="mdi:transmission-tower-import",
         suggested_display_precision=4,
@@ -25,9 +27,17 @@ SENSORS = (
     SensorEntityDescription(
         key="sell",
         name="Export price",
+        state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement="EUR/kWh",
         icon="mdi:transmission-tower-export",
         suggested_display_precision=4,
+    ),
+    SensorEntityDescription(
+        key="spot",
+        name="Net spot price",
+        native_unit_of_measurement="EUR/kWh",
+        icon="mdi:chart-line",
+        suggested_display_precision=6,
     ),
     SensorEntityDescription(
         key="savings",
@@ -65,7 +75,10 @@ SENSORS = (
 
 async def async_setup_entry(hass, entry, async_add_entities) -> None:
     async_add_entities(
-        HemsSensor(entry.runtime_data, description) for description in SENSORS
+        HemsSensor(entry.runtime_data, description)
+        for description in SENSORS
+        if description.key != "spot"
+        or entry.data.get("export_mode") in ("budget", "flex")
     )
 
 
@@ -73,7 +86,7 @@ class HemsSensor(CoordinatorEntity[HemsCoordinator], SensorEntity):
     """Project one field of a common snapshot."""
 
     _attr_has_entity_name = True
-    _unrecorded_attributes = frozenset({"steps"})
+    _unrecorded_attributes = frozenset({"steps", "vehicles"})
 
     def __init__(
         self, coordinator: HemsCoordinator, description: SensorEntityDescription
@@ -98,6 +111,8 @@ class HemsSensor(CoordinatorEntity[HemsCoordinator], SensorEntity):
             return round(data["baseline"] - data["cost"], 5)
         if key == "unmet_kwh":
             return data[key]
+        if key == "spot":
+            return data["steps"][0].get("spot")
         return data["steps"][0][key]
 
     @property
